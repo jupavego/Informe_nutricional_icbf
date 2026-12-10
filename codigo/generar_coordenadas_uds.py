@@ -367,8 +367,13 @@ json.dump({"tmax": tmax_nn, "meses": TRIM, "lbl": TRIM_LBL,
            "sc_uds": len(uds) - con, "sc_benef": benef_tot - benef_con,
            "benef_tot": benef_tot,
            "estados_censo": dict(est_cuenta),
+           # Solo el NOMBRE del archivo fuente, nunca la ruta de donde
+           # salio: este recurso se versiona en un repositorio publico y la
+           # ruta de _procesado lleva el perfil de usuario de quien corrio
+           # el ETL (y, si corrio en una carpeta temporal, una que ya no
+           # existe). Para saber de que corte vino basta el archivo y la
+           # fecha.
            "uds_fuente": os.path.basename(UDS_XLSX),
-           "procesado": PROC,
            "generado": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")},
           io.open(meta_p, "w", encoding="utf-8"), ensure_ascii=False)
 print(f"escrito {meta_p}")
