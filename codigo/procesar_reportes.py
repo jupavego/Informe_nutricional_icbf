@@ -23,13 +23,15 @@
      nn_completo.csv          todas las columnas, una fila por toma
      gs_completo.csv          idem para gestantes
      nn_ultima_toma.csv       una fila por nino + marcas + IRN
-     gs_ultima_toma.csv       una fila por gestante + marcas + IRG
+     gs_ultima_toma.csv       una fila por gestante + marcas + IMC crudo de
+                               adulto y ganancia de peso entre tomas (el IRG
+                               no se calcula desde 12/2026, ver analizar_gs)
      nn_historial.csv         una fila por (nino, toma): solo los campos que
                                hacen falta para recalcular el IRN por mes en
                                el tablero (filtro "Meses") -- no toca la
                                seleccion de "ultima toma" de arriba, es un
                                insumo aparte para generar_tablero.py
-     gs_historial.csv         idem para gestantes (IRG)
+     gs_historial.csv         idem para gestantes
      excepciones.csv          log trazable de cada regla incumplida
      indice_operadores.csv    IDO por entidad contratista
      diccionario_datos.csv    campo, alias, tipo, % llenado, dominio
@@ -46,28 +48,198 @@ from collections import Counter, defaultdict
 # 1. CONFIGURACION - lo unico que hay que tocar si el sistema cambia el reporte
 # =============================================================================
 
-# Alias de las columnas, EN EL ORDEN en que las entrega el sistema.
-ALIAS_NN = [
-    "contrato", "regional", "cz", "municipio", "eas", "cod_uds", "uds", "servicio",
-    "tipo_benef", "tipo_doc", "doc", "apellido1", "apellido2", "nombre1", "nombre2",
-    "sexo", "pais", "f_nacimiento", "f_ingreso", "f_valoracion", "municipio_res",
-    "edad_meses", "grupo_edad", "hijo_gestante", "lme", "lmt", "etnia", "ubicacion",
-    "discapacidad", "dx_discapacidad", "grupo_pc", "toma", "f_registro", "f_modificacion",
-    "peso_nacer", "talla_nacer", "f_pb", "pb", "peso_seco", "prematuro", "menor40sem",
-    "pc", "edad_postconcep", "peso", "talla", "pct_pe", "pct_te", "pct_imc", "pct_pce",
-    "z_te", "z_pe", "z_pt", "z_imc", "flag", "est_te", "est_pe", "est_pt", "est_imc",
-    "f_reg_salud", "regimen", "eps", "carnet_vac", "vac_aldia", "carnet_cyd", "n_cyd",
-    "estado", "n_toma_benef", "talla_inferior", "canalizado", "ftlc", "criterio",
+# Columnas de cada reporte: (alias interno, encabezado EXACTO que entrega el
+# sistema). El emparejamiento se hace por NOMBRE, no por posicion, para que una
+# columna nueva o movida no corra todo el resto del reporte (ver extraer()).
+# encabezado None = el alias lo sigue usando el analisis pero el reporte ya no
+# lo entrega: se escribe vacio y queda anotado en el registro de la corrida.
+# El orden de esta lista es el orden de las columnas del CSV extraido.
+CAMPOS_NN = [
+    ("contrato",       'Numero Contrato'),
+    ("regional",       'Regional'),
+    ("cz",             'Centro Zonal'),
+    ("municipio",      'Municipio'),
+    ("eas",            'Nombre Entidad Contratista'),
+    ("cod_uds",        'Codigo Unidad'),
+    ("uds",            'Nombre Unidad'),
+    ("servicio",       'Nombre del Servicio'),
+    ("tipo_benef",     'Tipo Beneficiario'),
+    ("tipo_doc",       'Tipo Documento Beneficiario'),
+    ("doc",            'Numero Documento Beneficiario'),
+    ("apellido1",      'Primer Apellido Beneficiario'),
+    ("apellido2",      'Segundo Apellido Beneficiario'),
+    ("nombre1",        ' Primer Nombre Beneficiario'),
+    ("nombre2",        'Segundo Nombre Beneficiario'),
+    ("sexo",           'Sexo'),
+    ("pais",           'País de Nacimiento'),
+    ("f_nacimiento",   'Fecha Nacimiento'),
+    ("f_ingreso",      'Fecha Ingreso al programa'),
+    ("f_valoracion",   'Fecha Valoración Nuricional'),
+    ("municipio_res",  'Municipio Residencia'),
+    ("edad_meses",     'Edad en Meses'),
+    ("grupo_edad",     'Grupo Edad'),
+    ("hijo_gestante",  'Hijo de mujer gestante atendida en la modalidad'),
+    ("lme",            'Meses Lactancia Materna Exclusiva'),
+    ("lmt",            'Meses Lactancia Materna Total'),
+    ("etnia",          'Grupo Étnico'),
+    ("ubicacion",      'Ubicación Pertenecia'),
+    ("discapacidad",   'Discapacidad'),
+    ("dx_discapacidad", 'Diagnóstico Discapacidad'),
+    ("grupo_pc",       'Grupo en el Cual se encuentra (Páralisis Cerebral)'),
+    ("toma",           'Toma Mensual'),
+    ("f_registro",     'Fecha Registro Toma'),
+    ("f_modificacion", 'Fecha Ultima Modificacion'),
+    ("peso_nacer",     'Peso Al Nacer'),
+    ("talla_nacer",    'Talla Al Nacer'),
+    ("f_pb",           'Fecha Medicion Perimetro Braquial'),
+    ("pb",             ' Perimetro Braquial'),
+    ("peso_seco",      'Peso Seco'),
+    ("prematuro",      'Antecendente de  Premadurez'),
+    ("menor40sem",     'A la fecha de valoración el beneficiario tiene menos de 40 semanas'),
+    ("pc",             'Perímetro Cefálico'),
+    ("edad_postconcep", 'Edad PostConcepcional'),
+    ("peso",           'Peso'),
+    ("talla",          'Talla'),
+    ("pct_pe",         'Percentil Peso Edad'),
+    ("pct_te",         'Percentil Talla Edad'),
+    ("pct_imc",        'Percentil IMC'),
+    ("pct_pce",        'Percentil PCEdad'),
+    ("z_te",           'ZScore Talla Edad'),
+    ("z_pe",           'ZScore Peso Edad'),
+    ("z_pt",           'ZScore Peso Talla'),
+    ("z_imc",          'ZScore IMC'),
+    ("flag",           'Flag'),
+    ("est_te",         'Estado Talla Edad'),
+    ("est_pe",         'Estado Peso Edad'),
+    ("est_pt",         'Estado Peso Talla'),
+    ("est_imc",        'Estado IMC'),
+    ("f_reg_salud",    'Fecha Registro Salud Nutricion'),
+    ("regimen",        '¿En el sistema general de seguridad social en salud usted es?'),
+    ("eps",            'Nombre de la EPS'),
+    ("carnet_vac",     '¿El beneficiario cuenta con el carnet de vacunación?'),
+    ("vac_aldia",      '¿El carnet de vacunación se encuentra al día en las vacunas y dosis que corresponden a la edad del niño o niña?'),
+    ("carnet_cyd",     'El beneficiario cuenta con Carnet de Crecimiento y Desarrollo'),
+    ("n_cyd",          'Si el niño cuenta con el carnet, verifique ¿cuántos controles de crecimiento y desarrollo ha recibido el niño, en los últimos 6 meses?'),
+    ("estado",         'Estado'),
+    ("n_toma_benef",   'Número de toma del beneficiario frente a la atención'),
+    ("talla_inferior", 'Talla inferior última toma'),
+    ("canalizado",     'Si el niño o niña presenta desnutrición aguda moderada o severa, ¿fue canalizado a la Entidad Territorial de Salud y/o a la Entidades Administradoras de Planes de Beneficios?'),
+    ("ftlc",           'Si el niño o niña presenta desnutrición aguda moderada o severa,\n¿está recibiendo el tratamiento por el sector salud: Fórmula Terapéutica Lista\npara el Consumo – FTLC?'),
+    ("criterio",       'Criterio de cumplimiento de nutrición'),
 ]
-ALIAS_GS = [
-    "contrato", "regional", "cz", "municipio", "eas", "cod_uds", "uds", "servicio",
-    "tipo_benef", "tipo_doc", "doc", "apellido1", "apellido2", "nombre1", "nombre2",
-    "pais", "f_nacimiento", "municipio_res", "f_ingreso", "f_valoracion", "edad_anios",
-    "etnia", "ubicacion", "discapacidad", "complemento", "alto_riesgo", "toma",
-    "f_registro", "f_modificacion", "sem_gest", "peso", "talla", "imc_gest", "imc_lact",
-    "est_gest", "multiple", "tipo", "est_lact", "f_reg_salud", "regimen", "eps",
-    "controles", "carnet_vac", "estado",
+
+CAMPOS_GS = [
+    ("regional",              'Regional UDS'),
+    ("cz",                    'Centro zonal UDS'),
+    ("municipio",             'Municipio UDS'),
+    ("eas",                   'Nombre Entidad Contratista'),
+    ("nit_eas",               'Numero Documento Entidad Contratista'),
+    ("cod_uds",               'Código unidad'),
+    ("uds",                   'Nombre unidad'),
+    ("servicio",              'Nombre del servicio'),
+    ("id_benef",              'IdBeneficiario'),
+    ("tipo_benef",            'Tipo beneficiario'),
+    ("tipo_doc",              'Tipo dcucumento beneficiario'),
+    ("doc",                   'Número documento beneficiario'),
+    ("apellido1",             'Primer apellido beneficiario'),
+    ("apellido2",             'Segundo apellido beneficiario\n'),
+    ("nombre1",               'Primer nombre beneficiario'),
+    ("nombre2",               'Segundo nombre beneficiario'),
+    ("sexo",                  'Sexo beneficiario'),
+    ("f_nacimiento",          'Fecha Nacimiento beneficiario'),
+    ("id_atencion",           'Id Atencion\nbeneficiario'),
+    ("f_ingreso",             'Fecha Vinculacion beneficiario UDS'),
+    ("f_valoracion",          'Fecha valoración nutricional'),
+    ("ubicacion",             'Zona ubicacion beneficiario'),
+    ("municipio_res",         'Municipio Residencia'),
+    ("edad_meses",            'Edad en Meses'),
+    ("grupo_edad",            'Grupo edad'),
+    ("lme",                   'Meses Lactancia Materna Exclusiva'),
+    ("lmt",                   'Meses Lactancia Materna Total'),
+    ("etnia",                 'Grupo étnico beneficiario'),
+    ("territorio",            'Territorio'),
+    ("cod_territorio",        'Código Territorio'),
+    ("consejo",               'Consejo Comunitario'),
+    ("cod_consejo",           'Código Consejo Comunitario'),
+    ("comunidad_consejo",     'Comunidad Consejo Comunitario'),
+    ("cod_comunidad_consejo", 'Código Comunidad Consejo Comunitario'),
+    ("pueblo_indigena",       'Pueblo Indigena Beneficiario'),
+    ("cod_pueblo_indigena",   'Código Pueblo Indigena Beneficiario'),
+    ("resguardo",             'Resguardo'),
+    ("cod_resguardo",         'Código Resguardo'),
+    ("comunidad_indigena",    'Comunidad Indigena'),
+    ("cod_comunidad_indigena", 'Código Comunidad Indigena'),
+    ("kumpania",              'Kumpania'),
+    ("cod_kumpania",          'Código \nKumpania'),
+    ("discapacidad",          'Presenta Discapacidad'),
+    ("sisben",                'Puntaje Sisben'),
+    ("desplazado",            'Desplazado'),
+    ("victima",               'Familiar Victima Conflicto Armado '),
+    ("peso_nacer",            'Peso Beneficiario Al Nacer'),
+    ("talla_nacer",           'Talla Beneficiario Al Nacer'),
+    ("f_pb",                  'Fecha Medición Perimetro Braquial'),
+    ("pb",                    'Medición Perimetro Braquial'),
+    ("prematuro",             'Antecendente Premadurez'),
+    ("complemento",           'Complemento Alimentario'),
+    ("edad_gest_nacer",       'Edad Gestacionar Al Nacer'),
+    ("eps",                   'EPS Beneficiario'),
+    ("peso",                  'Peso'),
+    ("talla",                 'Talla'),
+    ("z_te",                  'ZScore Talla Edad'),
+    ("z_pe",                  'ZScore Peso Edad'),
+    ("z_pt",                  'ZScore Peso Talla'),
+    ("z_imc",                 'ZScore IMC'),
+    ("rango_te",              'Rango Talla Edad'),
+    ("rango_pe",              'Rango Peso Edad'),
+    ("rango_pt",              'Rango Peso Talla'),
+    ("rango_imc",             'Rango IMC'),
+    ("est_te",                'Estado Talla Edad'),
+    ("est_pe",                'Estado Peso Edad'),
+    ("est_pt",                'Estado Peso Talla'),
+    ("est_imc",               'Estado IMC'),
+    ("flag",                  ' Flag'),
+    ("f_reg_salud",           'Fecha Registro Salud Nutrición'),
+    ("regimen",               'Regimen Seguridad Social'),
+    ("carnet_vac",            'Presenta Carne Vacunación'),
+    ("controles",             'Controles Crecimiento Desarrollo'),
+    ("estado",                'Estado Vinculación Beneficiario'),
+    ("talla_inferior",        'Talla Inferior Ultima Toma'),
+    ("dx_discapacidad",       'Variable Diagnóstico Discapacidad'),
+    ("grupo_pc",              'Clasificación Grado Diagnóstico Parálisis'),
+    ("vac_aldia",             'Esquema Completo Vacunación'),
+    ("hijo_gestante",         'Hijo Mujer Gestante Atendido Modalidad'),
+    ("id_toma_atencion",      'Numero Toma Beneficiario Frente A La Atencion'),
+    ("pct_pe",                'Percentil \nPeso Edad'),
+    ("pct_te",                'Percentil \nTalla Edad'),
+    ("pct_imc",               'Percentil \nIMC'),
+    ("latitud",               'Latitud Beneficiario'),
+    ("longitud",              'Longitud Beneficiario'),
+    ("cod_captura",           'Codigo Captura Beneficiario'),
+    ("f_captura",             'Fecha Captura Beneficiario'),
+    ("h_captura",             'Hora\n Captura Beneficiario'),
+    ("contrato",              None),
+    ("pais",                  None),
+    ("toma",                  None),
+    ("f_registro",            None),
+    ("f_modificacion",        None),
+    ("sem_gest",              None),
+    ("imc_gest",              None),
+    ("imc_lact",              None),
+    ("est_gest",              None),
+    ("est_lact",              None),
+    ("multiple",              None),
+    ("tipo",                  None),
+    ("alto_riesgo",           None),
+    ("edad_anios",            None),
 ]
+
+# Alias en el orden del CSV: lo que consumen el resto del programa y el tablero.
+ALIAS_NN = [a for a, _ in CAMPOS_NN]
+ALIAS_GS = [a for a, _ in CAMPOS_GS]
+
+# Sin estos campos no hay analisis posible: si falta uno, la corrida se detiene.
+CRITICOS_NN = {"cz", "doc", "f_valoracion", "peso", "talla", "toma"}
+CRITICOS_GS = {"cz", "doc", "f_valoracion", "peso", "talla"}
 
 PATRON_NN = "Ninos_CZ"
 PATRON_GS = "Gestantes_CZ"
@@ -80,8 +252,10 @@ CZ_ESPERADOS = [
     "CZ PORCE NUS", "CZ ROSALES", "CZ SUR ORIENTE", "CZ SUROESTE", "CZ URABA",
 ]
 
-TEXTO = {"contrato", "cod_uds", "doc", "tipo_doc"}     # conservan ceros a la izquierda
-PII = {"apellido1", "apellido2", "nombre1", "nombre2"}  # datos identificables
+TEXTO = {"contrato", "cod_uds", "doc", "tipo_doc", "nit_eas",
+         "cod_captura"}                                 # conservan ceros a la izquierda
+PII = {"apellido1", "apellido2", "nombre1", "nombre2",  # datos identificables
+       "doc", "f_nacimiento", "latitud", "longitud", "sisben"}
 
 # ---- catalogos oficiales, Resolucion 2465 de 2016 ---------------------------
 CAT_PT = ["DESNUTRICION AGUDA SEVERA", "DESNUTRICION AGUDA MODERADA",
@@ -125,7 +299,7 @@ REGLAS = [
     ("B1", "NN", "Estado Peso/Talla fuera del catalogo Res. 2465", "Reasignar a 'Sin clasificar'", "GUIA"),
     ("B2", "NN", "Estado Talla/Edad fuera del catalogo", "Reasignar a 'Sin clasificar'", "GUIA"),
     ("B3", "NN", "Estado Peso/Edad fuera del catalogo", "Reasignar a 'Sin clasificar'", "GUIA"),
-    ("B4", "GS", "Estado nutricional gestante fuera del catalogo", "Reasignar a 'Sin clasificar'", "GUIA"),
+    ("B4", "GS", "SIN FUENTE 12/2026 - Estado nutricional gestante fuera del catalogo", "No se evalua", "GUIA"),
     ("C1", "NN", "Puntaje Z fuera de los limites de plausibilidad (Guia Tabla 9)", "EXCLUIR salvo lo que el flag 1 explica", "GUIA"),
     ("C2", "NN", "Flag de la OMS distinto de cero (flag 1 SI se evalua, Guia Tabla 13)", "EXCLUIR salvo flag 1", "GUIA"),
     ("C3", "AMB", "Peso fuera del rango fisico por grupo etario (Guia Tabla 10)", "EXCLUIR", "GUIA"),
@@ -134,12 +308,12 @@ REGLAS = [
     ("C6", "NN", "La talla disminuye respecto de la toma anterior (proxy simple de la Tabla 11)", "Reinduccion a la UDS", "PROPIA"),
     ("C7", "NN", "Salto de mas de 3 DE en Z peso/talla entre tomas", "Revisar medicion", "PROPIA"),
     ("C8", "NN", "Talla inferior a la ultima toma (Guia Tabla 13/14)", "EXCLUIR de prevalencias", "GUIA"),
-    ("C9", "GS", "Edad gestacional fuera de 4-42 semanas (Guia Tabla 10)", "Revisar", "GUIA"),
+    ("C9", "GS", "SIN FUENTE 12/2026 - Edad gestacional fuera de 4-42 semanas (Guia Tabla 10)", "No se evalua", "GUIA"),
     ("D1", "NN", "La clasificacion no corresponde a su puntaje Z", "Recalcular desde Z", "PROPIA"),
     ("D2", "NN", "Canalizacion 'NO' en nino SIN desnutricion aguda", "No contar como no canalizado", "PROPIA"),
     ("D3", "NN", "Nino CON desnutricion aguda sin dato de canalizacion", "ALERTA a supervision", "PROPIA"),
     ("D4", "NN", "Nino CON desnutricion aguda sin dato de FTLC", "ALERTA a supervision", "PROPIA"),
-    ("D5", "GS", "IMC gestante incoherente con peso y talla (Guia, consistencia P/T)", "Revisar medicion", "GUIA"),
+    ("D5", "GS", "SIN FUENTE 12/2026 - IMC gestante incoherente con peso y talla (Guia, consistencia P/T)", "No se evalua", "GUIA"),
     ("E1", "NN", "Sin puntaje Z de peso/talla", "Excluir de ese indicador", "PROPIA"),
     ("E2", "AMB", "Sin EPS registrada", "Solicitar al operador", "PROPIA"),
     ("E3", "NN", "Lactancia materna exclusiva con el valor por defecto 6", "Verificar captura", "PROPIA"),
@@ -153,10 +327,13 @@ REGLAS = [
     ("H3", "NN", "Sexo = Intersexual (Guia Tabla 13/14)", "EXCLUIR de prevalencias", "GUIA"),
     ("H4", "NN", "Discapacidad Down/Acondroplasia/Paralisis cerebral (Guia)", "EXCLUIR (necesita otro patron)", "GUIA"),
     ("H5", "NN", "Al momento de la valoracion, menor de 40 semanas (Guia)", "EXCLUIR de prevalencias", "GUIA"),
-    ("H6", "GS", "Semanas de gestacion en blanco, 0 o menores a 6 (Guia)", "EXCLUIR de prevalencias", "GUIA"),
+    ("H6", "GS", "SIN FUENTE 12/2026 - Semanas de gestacion en blanco, 0 o menores a 6 (Guia)", "No se evalua", "GUIA"),
     ("H7", "GS", "Edad de la gestante menor a 10 o mayor a 60 anios (Guia)", "EXCLUIR de prevalencias", "GUIA"),
-    ("H8", "GS", "Embarazo multiple (Guia Tabla 13)", "EXCLUIR de prevalencias", "GUIA"),
-    ("H9", "GS", "Sexo = Hombre (Guia Tabla 13)", "SOLO INDICADOR, no se excluye (falta la columna)", "GUIA"),
+    ("H8", "GS", "SIN FUENTE 12/2026 - Embarazo multiple (Guia Tabla 13)", "No se evalua", "GUIA"),
+    ("H9", "GS", "SIN FUENTE 12/2026 - Sexo = Hombre (Guia Tabla 13)", "No se evalua: columna ilegible", "GUIA"),
+    ("C10", "GS", "IMC recalculado desde peso y talla fuera de 13-55", "Revisar medicion", "PROPIA"),
+    ("C11", "GS", "Ganancia de peso entre tomas fuera de -2 a +6 kg/mes", "Revisar medicion", "PROPIA"),
+    ("C12", "GS", "La talla de la gestante cambia entre tomas", "Revisar medicion", "PROPIA"),
 ]
 
 # =============================================================================
@@ -195,8 +372,82 @@ def clasificar_pt(z):
             "RIESGO DE SOBREPESO" if z <= 2 else
             "SOBREPESO" if z <= 3 else "OBESIDAD")
 
+def clasificar_imc_adulto(imc):
+    """Puntos de corte de IMC en personas adultas (OMS).
+
+    ESTO NO ES ATALAH. Atalah clasifica el IMC CONTRA LA EDAD GESTACIONAL, y
+    el reporte dejo de traer las semanas de gestacion en 12/2026. Un mismo IMC
+    significa cosas distintas en la semana 10 y en la semana 38, asi que lo de
+    abajo NO es un diagnostico nutricional de la gestante: es la descripcion
+    de su IMC crudo. Sirve para priorizar a quien visitar primero, no para
+    decir que una mujer esta obesa ni para calcular prevalencias.
+    """
+    return ("BAJO PESO" if imc < 18.5 else "NORMAL" if imc < 25.0 else
+            "SOBREPESO" if imc < 30.0 else "OBESIDAD")
+
+
+CAT_IMC_ADULTO = ["BAJO PESO", "NORMAL", "SOBREPESO", "OBESIDAD"]
+
+# Limites de la ganancia de peso entre tomas, en kg por mes. Medidos sobre los
+# 7.314 documentos del corte de 12/2026 con dos o mas tomas en meses distintos:
+# p2.5 = -1.80 y p97.5 = +6.00, con mediana +1.40, que cae justo en el rango
+# fisiologico del embarazo (0,35-0,5 kg por semana en el segundo y tercer
+# trimestre). Fuera de [-2, +6] queda el 4,5 % y ahi ya hay valores imposibles
+# (p99.9 = +32,9 kg/mes): es error de medicion o de transcripcion, no biologia.
+GAN_MIN, GAN_MAX = -2.0, 6.0
+
 def mil(x):
     return f"{x:,}".replace(",", ".")
+
+def clave(h):
+    """Encabezado -> llave comparable: sin tildes, sin saltos, en minuscula."""
+    if h is None:
+        return ""
+    s = " ".join(str(h).split())
+    d = unicodedata.normalize("NFKD", s)
+    return "".join(c for c in d if not unicodedata.combining(c)).lower()
+
+def mapear(cabecera, campos, criticos, src, log):
+    """Empareja alias -> numero de columna por NOMBRE de encabezado.
+
+    Devuelve (posiciones, alias sin fuente, encabezados sin alias). Solo
+    detiene la corrida si falta un campo critico; lo demas se escribe vacio.
+    """
+    disponibles = {}
+    for j, h in enumerate(cabecera):
+        k = clave(h)
+        if k and k not in disponibles:
+            disponibles[k] = j
+    pos = {}; faltan = []
+    for a, enc in campos:
+        j = disponibles.pop(clave(enc), None) if enc else None
+        if j is None:
+            faltan.append(a)
+        else:
+            pos[a] = j
+    criticos_sin_fuente = [a for a in faltan if a in criticos]
+    if criticos_sin_fuente:
+        log(f"  !! {src}: faltan columnas criticas: {', '.join(criticos_sin_fuente)}")
+        log("     La estructura del reporte cambio. Revisar CAMPOS_* antes de continuar.")
+        sys.exit(2)
+    return pos, faltan, sorted(disponibles)
+
+def derivar_gs(d):
+    """Repone dos campos que el reporte nuevo de gestantes ya no entrega.
+
+    - toma: el sistema dejo de numerar la toma mensual. Se usa el mes de la
+      fecha de valoracion; en el reporte de NN, donde las dos columnas
+      existen, el mes coincide con 'Toma Mensual' en el 100% de las filas.
+    - edad_anios: se deriva de 'Edad en Meses', que llega lleno siempre.
+    """
+    if not d.get("toma"):
+        m = re.match(r"^\s*\d{1,2}/(\d{1,2})/\d{4}", str(d.get("f_valoracion") or ""))
+        if m:
+            d["toma"] = int(m.group(1))
+    if not d.get("edad_anios"):
+        em = I(d.get("edad_meses"))
+        if em is not None:
+            d["edad_anios"] = em // 12
 
 # =============================================================================
 # 3. EXTRACCION
@@ -223,9 +474,11 @@ def buscar(base, patron):
                 hits.append(os.path.join(r, f))
     return sorted(hits)
 
-def extraer(files, alias, destino, log):
+def extraer(files, campos, destino, log, criticos=(), derivar=None):
+    alias = [a for a, _ in campos]
     n = 0
     vacias = 0
+    avisados = set()
     with open(destino, "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["archivo"] + alias)
@@ -234,18 +487,29 @@ def extraer(files, alias, destino, log):
             ws = wb.active
             it = ws.iter_rows(values_only=True)
             h = list(next(it))
-            if len(h) != len(alias):
-                log(f"  !! {os.path.basename(f)}: {len(h)} columnas, se esperaban {len(alias)}.")
-                log("     La estructura del reporte cambio. Revisar ALIAS_* antes de continuar.")
-                sys.exit(2)
             src = os.path.basename(f)
+            pos, faltan, sobran = mapear(h, campos, criticos, src, log)
+            firma = (tuple(faltan), tuple(sobran))
+            if firma not in avisados:          # se avisa una vez por estructura
+                avisados.add(firma)
+                if faltan:
+                    log(f"  -- {len(faltan)} alias sin fuente en el reporte: "
+                        f"{', '.join(faltan)}")
+                if sobran:
+                    log(f"  -- {len(sobran)} columnas del reporte sin alias: "
+                        f"{' | '.join(x[:38] for x in sobran)}")
             k = 0
             for row in it:
                 if all(v is None or v == "" for v in row):
                     vacias += 1
                     continue
-                w.writerow([src] + [norm(row[j] if j < len(row) else None, alias[j])
-                                    for j in range(len(alias))])
+                d = {}
+                for a in alias:
+                    j = pos.get(a)
+                    d[a] = norm(row[j] if j is not None and j < len(row) else None, a)
+                if derivar:
+                    derivar(d)
+                w.writerow([src] + [d[a] for a in alias])
                 k += 1; n += 1
             wb.close()
             log(f"  {src[:56]:<58}{mil(k):>10}")
@@ -456,70 +720,114 @@ def indices_nn(filas, hist, tmax):
 
 
 def analizar_gs(ruta, R, det, exc):
+    """Gestantes, recompuesto para el reporte de 12/2026.
+
+    El sistema dejo de entregar semanas de gestacion, IMC de la gestante,
+    estado nutricional gestacional y embarazo multiple, y manda 'Controles
+    Crecimiento Desarrollo' como -1 en el 100 % de las filas. Con eso el IRG
+    se quedo sin ninguno de sus tres componentes -- antropometrico (Atalah),
+    tendencia entre tomas y controles -- asi que NO SE CALCULA. Las reglas
+    B4, C9, D5, H6, H8 y H9 tampoco se evaluan: marcaban el 100 % de las
+    filas, que no es un hallazgo de calidad sino la ausencia de la columna.
+
+    Lo que si se puede medir con peso, talla y fecha de valoracion queda en
+    dos descriptores, no en un indice de riesgo:
+
+      imc_adulto / imc_clase   IMC crudo con los cortes de adulto de la OMS.
+                               NO es Atalah (ver clasificar_imc_adulto).
+      gan_kg / gan_kg_mes      peso ganado entre la primera y la ultima toma
+                               del periodo, y su tasa mensual.
+    """
     hist = defaultdict(list); docs_uds = defaultdict(set); par = Counter()
     filas = []; n = 0
+    # Campos que el reporte entrega pero sin dato utilizable: se miden para
+    # poder decirlo con cifra en el panel, en vez de marcar 26.846 filas.
+    VIGILADOS = ("est_gest", "sem_gest", "imc_gest", "multiple", "controles",
+                 "est_imc", "rango_imc", "flag", "vac_aldia", "complemento",
+                 "lme", "lmt", "sexo", "tipo_benef")
+    sin_info = {c: Counter() for c in VIGILADOS}
+
     with open(ruta, encoding="utf-8-sig") as fh:
         for row in csv.DictReader(fh):
             n += 1; m = []
             doc = row["doc"]; toma = I(row["toma"])
-            eg = (row["est_gest"] or "").strip()
-            peso = F(row["peso"]); talla = F(row["talla"]); imc = F(row["imc_gest"])
-            sem = I(row["sem_gest"])
-            if eg and eg not in CAT_GEST: R["B4"] += 1; m.append("B4"); det["B4"][eg] += 1
-            # rangos de la Guia Tabla 10 para gestantes (antes 30-180 / 120-200, propios)
+            peso = F(row["peso"]); talla = F(row["talla"])
+            for c in VIGILADOS:
+                sin_info[c][(row.get(c) or "(vacio)")[:28]] += 1
+            # rangos de la Guia Tabla 10 para gestantes
             if peso is not None and not (25 <= peso <= 160): R["C3"] += 1; m.append("C3")
             if talla is not None and not (120 <= talla <= 190): R["C4"] += 1; m.append("C4")
-            # rango fisiologico de la Guia (texto 7.3.1): menor a 4 o mayor a 42 semanas (antes 4-45, propio)
-            if sem is not None and not (4 <= sem <= 42): R["C9"] += 1; m.append("C9")
-            if peso and talla and imc and talla > 0:
-                if abs(imc - peso/((talla/100.0)**2)) > 1.0: R["D5"] += 1; m.append("D5")
+            imc = None
+            if peso and talla and talla > 0:
+                imc = round(peso / ((talla / 100.0) ** 2), 1)
+                if not (13.0 <= imc <= 55.0):
+                    R["C10"] += 1; m.append("C10"); det["C10"][imc] += 1
+                    imc = None
             if not (row["eps"] or "").strip(): R["E2"] += 1; m.append("E2")
-            # ---- criterios de depuracion de la Guia ICBF (Tabla 13) -----------
-            if sem is None or sem < 6: R["H6"] += 1; m.append("H6")
             ea = I(row["edad_anios"])
             if ea is not None and (ea < 10 or ea > 60): R["H7"] += 1; m.append("H7")
-            if (row["multiple"] or "").strip() == "SI": R["H8"] += 1; m.append("H8")
             if toma is not None: par[(doc, toma)] += 1
             docs_uds[doc].add(row["cod_uds"])
-            hist[doc].append((toma, eg))
-            filas.append((row, m))
-            if m: exc.append((row["archivo"], row["cz"], row["municipio"], row["eas"],
-                              row["uds"], doc, toma, ";".join(sorted(set(m)))))
+            hist[doc].append((toma, peso, talla, imc))
+            filas.append((row, m, imc))
     R["F1"] += sum(c - 1 for c in par.values() if c > 1)
     R["F2"] += sum(1 for d, u in docs_uds.items() if len(u) > 1)
     R["G1"] += sum(1 for d, v in hist.items() if len(v) == 1)
 
+    # --- hallazgos por documento, no por fila ---------------------------------
+    # La ganancia de peso y el cambio de talla solo existen comparando tomas,
+    # asi que se calculan aqui y la marca se le cuelga a la ultima toma.
+    gan = {}
+    talla_cambia = set()
+    for d, v in hist.items():
+        alturas = {x[2] for x in v if x[2] is not None}
+        if len(alturas) > 1:
+            talla_cambia.add(d)
+        s = sorted((x for x in v if x[0] is not None and x[1] is not None), key=lambda x: x[0])
+        if len(s) < 2:
+            continue
+        meses = s[-1][0] - s[0][0]
+        if meses <= 0:                      # dos tomas en el mismo mes
+            continue
+        kg = round(s[-1][1] - s[0][1], 1)
+        gan[d] = (kg, round(kg / meses, 2), meses, len(s))
+    R["C12"] += len(talla_cambia)
+    R["C11"] += sum(1 for d, g in gan.items() if not (GAN_MIN <= g[1] <= GAN_MAX))
+
+    # --- una fila por gestante: la ultima toma --------------------------------
     ultima = {}
-    for row, m in filas:
+    for row, m, imc in filas:
         d = row["doc"]; t = I(row["toma"]) or 0
         if d not in ultima or t >= (I(ultima[d][0]["toma"]) or 0):
-            ultima[d] = (row, m)
-    res = []; cat = Counter()
-    for doc, (row, m) in ultima.items():
-        eg = (row["est_gest"] or "").strip()
-        A = S_GEST.get(eg)
-        if A is None or any(x in m for x in ("H6", "H7", "H8")):
-            res.append((row, m, None, "NO EVALUABLE")); continue
-        v = sorted((x for x in hist[doc] if x[0] is not None and x[1] in ORD_GEST),
-                   key=lambda x: x[0])
-        T = None
-        if len(v) >= 2:
-            d_ = ORD_GEST[v[-1][1]] - ORD_GEST[v[0][1]]
-            T = 0 if d_ <= -2 else 20 if d_ == -1 else 40 if d_ == 0 else 75 if d_ == 1 else 100
-        c_ = I(row["controles"])
-        Fx = 60 if c_ is None else 0 if c_ >= 6 else 25 if c_ >= 3 else 60
-        # mismo cambio que en el IRN: se quita Oportunidad (rezago mensual,
-        # fragil frente a ingresos a mitad de año o cambio de UDS) y su
-        # 15 % pasa a Antropometrico
-        irg = (A*.65/.80 + Fx*.15/.80) if T is None else (A*.65 + T*.20 + Fx*.15)
-        irg = round(irg, 1)
-        c = ("ADECUADO" if irg < 25 else "PREVENTIVO" if irg < 50
-             else "ALTO RIESGO" if irg < 75 else "CRITICO")
-        if eg == "BAJO PESO PARA LA EDAD GESTACIONAL" and c == "PREVENTIVO":
-            c = "ALTO RIESGO"
-        cat[c] += 1
-        res.append((row, m, irg, c))
-    return res, cat, n, filas
+            ultima[d] = (row, m, imc)
+
+    res = []; cat = Counter(); cat_gan = Counter()
+    for doc, (row, m, imc) in ultima.items():
+        # m es la MISMA lista que esta en filas: las marcas por documento se
+        # agregan ahi para que tambien salgan en el archivo de excepciones.
+        if doc in talla_cambia: m.append("C12")
+        g = gan.get(doc)
+        if g and not (GAN_MIN <= g[1] <= GAN_MAX): m.append("C11")
+        clase = clasificar_imc_adulto(imc) if imc is not None else "SIN DATO"
+        cat[clase] += 1
+        if g:
+            cat_gan["PIERDE PESO" if g[1] < 0 else
+                    "GANA MENOS DE 1 KG/MES" if g[1] < 1.0 else
+                    "GANA 1 A 2 KG/MES" if g[1] <= 2.0 else
+                    "GANA MAS DE 2 KG/MES"] += 1
+        else:
+            cat_gan["SIN SEGUNDA TOMA"] += 1
+        # El IRG no se calcula: no quedo ninguno de sus tres componentes.
+        res.append((row, m, imc, clase, g))
+
+    # Todas las filas marcadas, no solo la ultima toma de cada gestante: una
+    # medicion mala en marzo tiene que quedar en el archivo igual que una de
+    # noviembre.
+    for row, m, imc in filas:
+        if m:
+            exc.append((row["archivo"], row["cz"], row["municipio"], row["eas"],
+                        row["uds"], row["doc"], I(row["toma"]), ";".join(sorted(set(m)))))
+    return res, cat, n, filas, cat_gan, gan, sin_info
 
 
 # =============================================================================
@@ -596,9 +904,9 @@ def main():
         ngs = sum(1 for _ in open(gs_csv, encoding="utf-8-sig")) - 1 if os.path.exists(gs_csv) else 0
     else:
         log("\n[1/4] Extraccion NN")
-        nnn, v1 = extraer(fn, ALIAS_NN, nn_csv, log)
+        nnn, v1 = extraer(fn, CAMPOS_NN, nn_csv, log, CRITICOS_NN)
         log("\n[1/4] Extraccion GS")
-        ngs, v2 = extraer(fg, ALIAS_GS, gs_csv, log)
+        ngs, v2 = extraer(fg, CAMPOS_GS, gs_csv, log, CRITICOS_GS, derivar_gs)
         R["A2"] = v1 + v2
     log(f"\n  NN: {mil(nnn)} filas x {len(ALIAS_NN)} campos")
     log(f"  GS: {mil(ngs)} filas x {len(ALIAS_GS)} campos")
@@ -622,7 +930,8 @@ def main():
     log("\n[3/4] Depuracion e indices")
     filas, hist, nnn2, tmax, tmax_real = analizar_nn(nn_csv, R, det, exc, log)
     res_nn, cat_nn, noeval, ido, piso_nn = indices_nn(filas, hist, tmax)
-    res_gs, cat_gs, ngs2, filas_gs = analizar_gs(gs_csv, R, det, exc)
+    (res_gs, cat_gs, ngs2, filas_gs,
+     cat_gan_gs, gan_gs, sin_info_gs) = analizar_gs(gs_csv, R, det, exc)
     log(f"  Periodo detectado: tomas 1 a {tmax_real}  ·  corte comparable: toma {tmax}"
         f"  ·  beneficiarios NN: {mil(len(hist))}")
 
@@ -634,9 +943,19 @@ def main():
             w.writerow([row[k] for k in campos] + [";".join(sorted(set(m))), v, c])
     campos_gs = list(filas_gs[0][0].keys())
     with open(os.path.join(dst, "gs_ultima_toma.csv"), "w", newline="", encoding="utf-8-sig") as fh:
-        w = csv.writer(fh); w.writerow(campos_gs + ["marcas_calidad", "irg", "clasificacion_irg"])
-        for row, m, v, c in res_gs:
-            w.writerow([row[k] for k in campos_gs] + [";".join(sorted(set(m))), v, c])
+        # irg y clasificacion_irg se conservan como columnas para no romper al
+        # tablero, pero van vacias y con SIN INDICADOR: el IRG no se calcula
+        # desde 12/2026 (ver analizar_gs). En su lugar van el IMC crudo de
+        # adulto, su clase y la ganancia de peso entre tomas.
+        w = csv.writer(fh)
+        w.writerow(campos_gs + ["marcas_calidad", "irg", "clasificacion_irg",
+                                "imc_adulto", "imc_clase", "gan_kg", "gan_kg_mes",
+                                "gan_meses", "gan_tomas"])
+        for row, m, imc, clase, g in res_gs:
+            w.writerow([row[k] for k in campos_gs] + [";".join(sorted(set(m))), "",
+                        "SIN INDICADOR", "" if imc is None else imc, clase,
+                        "" if g is None else g[0], "" if g is None else g[1],
+                        "" if g is None else g[2], "" if g is None else g[3]])
     with open(os.path.join(dst, "excepciones.csv"), "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(["archivo", "centro_zonal", "municipio", "eas", "uds", "documento", "toma", "reglas"])
@@ -679,12 +998,17 @@ def main():
                         fact_cyd, fact_vac, ";".join(sorted(set(m)))])
     with open(os.path.join(dst, "gs_historial.csv"), "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
+        # est_gest, imc_gest, controles y sem_gest se conservan vacias para no
+        # romper al tablero; imc_adulto es la columna que si trae dato.
         w.writerow(["doc", "toma", "cz", "municipio", "eas", "uds", "edad_anios", "est_gest",
-                    "peso", "talla", "imc_gest", "controles", "sem_gest", "marcas"])
-        for row, m in filas_gs:
+                    "peso", "talla", "imc_gest", "controles", "sem_gest", "imc_adulto",
+                    "estado", "marcas"])
+        for row, m, imc in filas_gs:
             w.writerow([row["doc"], row["toma"], row["cz"], row["municipio"], row["eas"],
                         row["uds"], row["edad_anios"], row["est_gest"], row["peso"], row["talla"],
-                        row["imc_gest"], row["controles"], row["sem_gest"], ";".join(sorted(set(m)))])
+                        row["imc_gest"], row["controles"], row["sem_gest"],
+                        "" if imc is None else imc, row["estado"],
+                        ";".join(sorted(set(m)))])
 
     filas_ido = []
     for eas, e in ido.items():
@@ -707,6 +1031,23 @@ def main():
     diccionario(nn_csv, ALIAS_NN, "NN", dic)
     diccionario(gs_csv, ALIAS_GS, "GS", dic)
 
+    # --------------------------- reglas.csv ---------------------------------
+    # El tablero necesita las reglas con su codigo y su descripcion COMPLETOS.
+    # Antes las sacaba del panel de texto por posiciones fijas de caracter, y
+    # con ello: (a) los codigos de tres caracteres (C10, C11, C12) se leian
+    # como "C1", colapsando cuatro reglas en una, y (b) la descripcion venia
+    # ya truncada. Se escribe aqui, legible por maquina, y es la fuente
+    # autorizada para la pestana de Calidad del dato.
+    with open(os.path.join(dst, "reglas.csv"), "w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["cod", "ambito", "descripcion", "accion", "origen",
+                    "marcados", "base", "pct"])
+        for cod, amb, desc, acc, origen in REGLAS:
+            v = R[cod]
+            base_ = len(hist) if cod in ("F2", "G1") else (ngs if amb == "GS" else nnn)
+            w.writerow([cod, amb, desc, acc, origen, v, base_,
+                        round(100.0 * v / base_, 4) if base_ else 0])
+
     # ------------------------------- panel ----------------------------------
     p = os.path.join(dst, "PANEL depuracion y calidad.txt")
     with open(p, "w", encoding="utf-8") as fh:
@@ -715,14 +1056,17 @@ def main():
         W(f"PANEL DE DEPURACION Y CALIDAD   ·   {datetime.datetime.now():%d/%m/%Y %H:%M}")
         W(f"NN {mil(nnn)} filas de toma  ·  GS {mil(ngs)}  ·  periodo: tomas 1 a {tmax_real}"  + (f"  ·  corte comparable: toma {tmax}" if tmax < tmax_real else ""))
         W("=" * 104)
-        W(f"{'REGLA':<6}{'':<4}{'DESCRIPCION':<54}{'MARCADOS':>10}{'%':>8}  ACCION")
-        W("-" * 104)
+        # la descripcion mas larga llega a 87 caracteres: con 53 salian
+        # cortadas a mitad de palabra. Esta tabla la lee una persona; la
+        # que lee el tablero es reglas.csv, que se escribe mas abajo.
+        W(f"{'REGLA':<6}{'':<4}{'DESCRIPCION':<90}{'MARCADOS':>10}{'%':>8}  ACCION")
+        W("-" * 128)
         for cod, amb, desc, acc, origen in REGLAS:
             v = R[cod]
             base_ = len(hist) if cod in ("F2", "G1") else (ngs if amb == "GS" else nnn)
             pct = 100.0*v/base_ if base_ else 0
             sev = "!!" if pct > 5 else ("!" if v else "  ")
-            W(f"{cod:<6}{amb:<4}{desc[:53]:<54}{mil(v):>10}{pct:>7.2f}% {sev} {acc}  [{origen}]")
+            W(f"{cod:<6}{amb:<4}{desc[:89]:<90}{mil(v):>10}{pct:>7.2f}% {sev} {acc}  [{origen}]")
         W("-" * 104)
         W(f"Filas con al menos una marca: {mil(len(exc))}")
         for r in ("B1", "B2", "B3", "B4", "C1", "C2", "D1"):
@@ -730,6 +1074,18 @@ def main():
                 W(f"\nDETALLE {r}")
                 for v, c in det[r].most_common(8):
                     W(f"   {str(v)[:66]:<68}{mil(c):>8}")
+        W("")
+        W("=" * 104); W("SOBRE QUE POBLACION SE ESTA CALCULANDO"); W("=" * 104)
+        W("  El tablero solo cuenta a quien tiene estado = VINCULADO. Este archivo, en")
+        W("  cambio, evalua las reglas sobre TODAS las filas. La diferencia importa:")
+        for et, rr in (("ninas y ninos", res_nn), ("gestantes", res_gs)):
+            ev = Counter((f[0]["estado"] or "(sin dato)").strip() for f in rr)
+            tt = max(sum(ev.values()), 1)
+            W(f"    {et}:")
+            for k, v in ev.most_common(4):
+                W(f"      {k:<16}{mil(v):>9}{100.0*v/tt:>8.2f}%")
+        W("  Un beneficiario DESVINCULADO fue atendido y medido en el periodo; salio del")
+        W("  programa despues. No es un error del dato: es otra poblacion.")
         W("")
         W("=" * 104); W("INDICE DE RIESGO NUTRICIONAL - NINAS Y NINOS (IRN)"); W("=" * 104)
         W("")
@@ -751,12 +1107,51 @@ def main():
             W(f"  {k:<14}{mil(cat_nn[k]):>9}{100.0*cat_nn[k]/t:>8.2f}%   " + "#"*int(100.0*cat_nn[k]/t/2))
         W(f"  {'NO EVALUABLE':<14}{mil(noeval):>9}{100.0*noeval/(t+noeval):>8.2f}%   (excluidos por implausibilidad)")
         W("")
-        W("=" * 104); W("INDICE DE RIESGO GESTACIONAL (IRG)"); W("=" * 104)
-        t2 = sum(cat_gs.values())
-        noeval_gs = sum(1 for _, _, _, c in res_gs if c == "NO EVALUABLE")
-        for k in ("ADECUADO", "PREVENTIVO", "ALTO RIESGO", "CRITICO"):
-            W(f"  {k:<14}{mil(cat_gs[k]):>9}{100.0*cat_gs[k]/max(t2,1):>8.2f}%   " + "#"*int(100.0*cat_gs[k]/max(t2,1)/2))
-        W(f"  {'NO EVALUABLE':<14}{mil(noeval_gs):>9}{100.0*noeval_gs/max(t2+noeval_gs,1):>8.2f}%   (excluidos por implausibilidad)")
+        W("=" * 104); W("GESTANTES"); W("=" * 104)
+        W("  El INDICE DE RIESGO GESTACIONAL (IRG) NO SE CALCULA en este corte.")
+        W("  Sus tres componentes se quedaron sin fuente en el reporte de 12/2026:")
+        W("    - antropometrico: el sistema ya no entrega 'Est.nutr. gestante' ni")
+        W("      'Semanas de gestacion', y sin edad gestacional no hay Atalah;")
+        W("    - tendencia: se calculaba sobre ese mismo estado nutricional;")
+        W("    - controles: 'Controles Crecimiento Desarrollo' llega como -1 siempre.")
+        W("  Las reglas B4, C9, D5, H6, H8 y H9 quedaron desactivadas por lo mismo.")
+        W("")
+        W("  IMC CRUDO DE LA GESTANTE (cortes de adulto de la OMS)")
+        W("  OJO: NO es Atalah y NO es un diagnostico nutricional. Atalah clasifica el")
+        W("  IMC contra la edad gestacional, que ya no llega. Un IMC alto en la semana")
+        W("  38 no significa lo mismo que en la semana 10. Sirve para priorizar visitas.")
+        t2 = max(sum(cat_gs.values()), 1)
+        for k in CAT_IMC_ADULTO + ["SIN DATO"]:
+            W(f"  {k:<14}{mil(cat_gs[k]):>9}{100.0*cat_gs[k]/t2:>8.2f}%   " + "#"*int(100.0*cat_gs[k]/t2/2))
+        W("")
+        W(f"  GANANCIA DE PESO ENTRE LA PRIMERA Y LA ULTIMA TOMA  (umbral {GAN_MIN:+.0f} a {GAN_MAX:+.0f} kg/mes)")
+        t3 = max(sum(cat_gan_gs.values()), 1)
+        for k in ("PIERDE PESO", "GANA MENOS DE 1 KG/MES", "GANA 1 A 2 KG/MES",
+                  "GANA MAS DE 2 KG/MES", "SIN SEGUNDA TOMA"):
+            W(f"  {k:<24}{mil(cat_gan_gs[k]):>9}{100.0*cat_gan_gs[k]/t3:>8.2f}%   " + "#"*int(100.0*cat_gan_gs[k]/t3/2))
+        if gan_gs:
+            tasas = sorted(g[1] for g in gan_gs.values())
+            W(f"  tasa mensual: p25 {tasas[len(tasas)//4]:+.2f}  mediana "
+              f"{tasas[len(tasas)//2]:+.2f}  p75 {tasas[3*len(tasas)//4]:+.2f} kg/mes")
+        W("")
+        tb = sin_info_gs.get("tipo_benef", Counter())
+        if tb:
+            W("  QUIEN ESTA EN EL REPORTE")
+            for k, v in tb.most_common(4):
+                W(f"    {str(k)[:40]:<42}{mil(v):>9}{100.0*v/max(ngs2,1):>8.2f}%")
+            if len(tb) == 1 and "GESTANTE" in str(tb.most_common(1)[0][0]).upper():
+                W("    No hay lactantes en el corte: la mitad del modulo que las median")
+                W("    (est_lact, imc_lact) no tiene poblacion, no solo le falta la columna.")
+            W("")
+        W("  CAMPOS QUE EL REPORTE ENTREGA SIN DATO UTILIZABLE")
+        W("  (un solo valor en todas las filas, o vacio: no sirven para analizar)")
+        for c, cu in sorted(sin_info_gs.items()):
+            if c == "tipo_benef":
+                continue                      # ese no es un defecto, es la poblacion
+            top, cuantos = cu.most_common(1)[0]
+            pct = 100.0 * cuantos / max(ngs2, 1)
+            if len(cu) <= 2 and pct >= 95.0:
+                W(f"    {c:<14} {pct:5.1f}% con el valor  {str(top)[:34]!r}")
         W("")
         W("=" * 104); W("INDICE DE DESEMPENO DEL OPERADOR (IDO)   0 = mejor, 100 = peor"); W("=" * 104)
         W(f"  {'IDO':>6}{'n':>8}{'Cobert':>8}{'1 toma':>8}{'NoCumpl':>9}{'Marcas':>8}{'SinCanal':>10}  ENTIDAD")
