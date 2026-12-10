@@ -13,8 +13,9 @@ Conserva COD_MPIO (codigo DANE) para poder cruzar sin depender del nombre.
 """
 import json, io, os, math, unicodedata
 
-GEO = (r"E:\REGIONAL ANTIOQUIA\GESTION SUPERVISION REGIONAL\VIDEOCONFERENCIAS"
-       r"\7. 2026\5. MAYO\20-05-2026 CONTROL COBERTURAL\antioquia_con_comunas v5.geojson")
+GEO = os.environ.get("RUB_GEOJSON") or (
+    r"Z:\REGIONAL ANTIOQUIA\GESTION SUPERVISION REGIONAL\VIDEOCONFERENCIAS"
+    r"\7. 2026\5. MAYO\20-05-2026 CONTROL COBERTURAL\antioquia_con_comunas v5.geojson")
 OUT = os.path.dirname(os.path.abspath(__file__))
 # la raiz del proyecto es la carpeta que contiene a codigo/; los recursos ya
 # procesados viven aparte para no mezclarlos con el codigo

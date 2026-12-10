@@ -21,7 +21,12 @@ from collections import Counter, defaultdict
 # que ningun numero cambia -- solo deja de ser rastreable a una persona.
 PUBLICO = os.environ.get("PUBLICO", "0") == "1"
 
-D = r"E:\REGIONAL ANTIOQUIA\GESTION SUPERVISION REGIONAL\VIDEOCONFERENCIAS\7. 2026\6. JUNIO\18-06-2026 SEGUIMIENTO NUTRICIONAL\REPS\_procesado"
+# Carpeta _procesado de la corrida del ETL. Con el corte de diciembre ya no
+# esta bajo REPS, sino junto a los reportes descargados, asi que se fija con
+# RUB_PROCESADO; el valor por omision es el del corte historico.
+D = os.environ.get("RUB_PROCESADO") or (
+    r"Z:\REGIONAL ANTIOQUIA\GESTION SUPERVISION REGIONAL\VIDEOCONFERENCIAS"
+    r"\7. 2026\6. JUNIO\18-06-2026 SEGUIMIENTO NUTRICIONAL\REPS\_procesado")
 OUT = os.path.dirname(os.path.abspath(__file__))
 # OUT es la carpeta del script; los recursos ya procesados estan un nivel
 # arriba, en recursos/. Antes coincidian y por eso no se notaba.
@@ -100,7 +105,7 @@ for d, v in hist.items():
 
 # ---------------- niñas y niños ----------------
 dcz, dmun, deas, dserv, duds, dcu = Dic(), Dic(), Dic(), Dic(), Dic(), Dic()
-C = {k: [] for k in ("doc", "nombre", "cz", "mun", "eas", "serv", "uds", "cu", "pt", "te", "pe",
+C = {k: [] for k in ("doc", "nombre", "vi", "cz", "mun", "eas", "serv", "uds", "cu", "pt", "te", "pe",
                      "sx", "em", "tm", "nt", "cr", "can", "ftlc", "irn", "irc",
                      "ev", "mk", "et",
                      # medidas crudas: lo que alguien tomo con un instrumento
@@ -108,13 +113,18 @@ C = {k: [] for k in ("doc", "nombre", "cz", "mun", "eas", "serv", "uds", "cu", "
 TMAX = 0
 with open(os.path.join(D, "nn_ultima_toma.csv"), encoding="utf-8-sig") as fh:
     for r in csv.DictReader(fh):
-        if r["estado"] != "VINCULADO":
-            continue
+        # Entran TODOS los registros con toma nutricional, vinculados y no
+        # vinculados, y sin importar si su unidad de servicio ya cerro
+        # (decision del usuario, 2026-12-09). Antes se descartaba
+        # estado != VINCULADO, que dejaba fuera 49.238 de 110.225 ninas y
+        # ninos realmente medidos en el periodo. El estado se conserva en
+        # "vi" para poder declarar el reparto y separarlo cuando se pida.
         t = I(r["toma"]) or 0
         TMAX = max(TMAX, t)
         e = (r["etnia"] or "")
         C["doc"].append(r["doc"])
         C["nombre"].append(nombre_de(r))
+        C["vi"].append(1 if r["estado"] == "VINCULADO" else 0)
         C["cz"].append(dcz(r["cz"]))
         C["mun"].append(dmun(r["municipio"]))       # municipio de la UDS
         C["eas"].append(deas(r["eas"]))
@@ -150,19 +160,31 @@ with open(os.path.join(D, "nn_ultima_toma.csv"), encoding="utf-8-sig") as fh:
 
 # ---------------- gestantes ----------------
 gcz, gmun, geas, guds = Dic(), Dic(), Dic(), Dic()
-G = {k: [] for k in ("doc", "nombre", "cz", "mun", "eas", "uds", "st", "ed", "tm", "ctl", "irg", "irc", "sg", "et",
+G = {k: [] for k in ("doc", "nombre", "vi", "cz", "mun", "eas", "uds", "st", "ed", "tm", "ctl", "irg", "irc", "sg", "et",
                      # medidas crudas de la gestante
-                     "kg", "cm", "imc")}
+                     "kg", "cm", "imc",
+                     # Reemplazos del corte 12/2026: el sistema dejo de
+                     # entregar el estado nutricional gestacional (Atalah) y
+                     # las semanas de gestacion, asi que st e imc quedan en 0.
+                     # imca/imcc son el IMC crudo con cortes de ADULTO -- no
+                     # es Atalah -- y gan es la ganancia de peso en kg/mes
+                     # entre la primera y la ultima toma del periodo.
+                     "imca", "imcc", "gan")}
+# Clases del IMC de adulto; el indice 0 es "sin dato".
+IMCA = ["", "BAJO PESO", "NORMAL", "SOBREPESO", "OBESIDAD"]
+IMCA_LB = ["Sin dato", "Bajo peso", "Normal", "Sobrepeso", "Obesidad"]
+GS_ATALAH = False       # pasa a True si alguna fila trae est_gest con dato
 GTMAX = 0
 with open(os.path.join(D, "gs_ultima_toma.csv"), encoding="utf-8-sig") as fh:
     for r in csv.DictReader(fh):
-        if r["estado"] != "VINCULADO":
-            continue
+        # Igual que arriba: entran todas las gestantes medidas en el periodo.
+        # El filtro anterior dejaba fuera 8.610 de 11.340.
         t = I(r["toma"]) or 0
         GTMAX = max(GTMAX, t)
         st = (r["est_gest"] or "").strip()
         code = _gst_code_laxo(st)
         G["doc"].append(r["doc"]); G["nombre"].append(nombre_de(r))
+        G["vi"].append(1 if r["estado"] == "VINCULADO" else 0)
         G["cz"].append(gcz(r["cz"]))
         G["mun"].append(gmun(r["municipio"])); G["eas"].append(geas(r["eas"]))
         G["uds"].append(guds(r["uds"])); G["st"].append(code)
@@ -178,6 +200,16 @@ with open(os.path.join(D, "gs_ultima_toma.csv"), encoding="utf-8-sig") as fh:
         _gk = F(r["peso"]);     G["kg"].append(round(_gk, 1) if _gk else -1)
         _gc = F(r["talla"]);    G["cm"].append(round(_gc, 1) if _gc else -1)
         _gi = F(r["imc_gest"]); G["imc"].append(round(_gi, 1) if _gi else -1)
+        if (r["est_gest"] or "").strip():
+            GS_ATALAH = True
+        _ga = F(r.get("imc_adulto"))
+        G["imca"].append(round(_ga, 1) if _ga else -1)
+        _gc = (r.get("imc_clase") or "").strip()
+        G["imcc"].append(IMCA.index(_gc) if _gc in IMCA else 0)
+        # 0,0 kg/mes es un dato valido, asi que el centinela no puede ser 0
+        # ni -1 (perder 1 kg al mes pasa): se usa -999.
+        _gg = F(r.get("gan_kg_mes"))
+        G["gan"].append(round(_gg, 2) if _gg is not None else -999)
 
 # gestantes con discapacidad que tuvieron toma: independiente de si siguen
 # vinculadas hoy, porque "tuvieron toma" ya lo garantiza estar en este
@@ -328,6 +360,49 @@ CALIDAD_EXTRA["estado_nn"] = estado_split(os.path.join(D, "nn_ultima_toma.csv"))
 CALIDAD_EXTRA["estado_gs"] = estado_split(os.path.join(D, "gs_ultima_toma.csv"))
 print("estado_nn:", CALIDAD_EXTRA["estado_nn"], " estado_gs:", CALIDAD_EXTRA["estado_gs"])
 
+# Denominador de lo que el tablero muestra: las dos lecturas de arriba se
+# quedan solo con estado = VINCULADO, asi que estas cifras son las que la
+# cabecera necesita para declararlo.
+VINC_NN = CALIDAD_EXTRA["estado_nn"].get("VINCULADO", 0)
+TOT_NN = sum(CALIDAD_EXTRA["estado_nn"].values())
+VINC_GS = CALIDAD_EXTRA["estado_gs"].get("VINCULADO", 0)
+TOT_GS = sum(CALIDAD_EXTRA["estado_gs"].values())
+# ---------------- el recurso de UDS, y de que corte salio ----------------
+# recursos/ no se regenera al construir el tablero. Si estos cupos salieron
+# de otro corte, la cobertura por cupos mezcla periodos y queda rotulada con
+# el trimestre equivocado. Se compara y, si no cuadra, se dice.
+_utp = os.path.join(REC, "uds_trimestre.json")
+UDS_TRI = json.load(io.open(_utp, encoding="utf-8")) if os.path.exists(_utp) else None
+if UDS_TRI:
+    _ut = UDS_TRI.get("tmax")
+    if _ut is not None and _ut != TMAX:
+        UDS_TRI["desfase"] = {"uds": _ut, "nutricional": TMAX}
+        print("  !! recursos/uds_trimestre.json salio de un corte con toma maxima "
+              f"{_ut}, pero el dato nutricional llega a la toma {TMAX}.")
+        print("     La cobertura por cupos compararia periodos distintos. Vuelva a correr")
+        print("     generar_coordenadas_uds.py con este _procesado antes de publicar.")
+        print(f"     Recurso generado: {UDS_TRI.get('generado', 'sin sello')}"
+              f"  ·  fuente: {UDS_TRI.get('uds_fuente', 'sin sello')}")
+    else:
+        print(f"  uds_trimestre: {UDS_TRI.get('lbl')} (toma {_ut}) coincide con el dato nutricional")
+
+# UDS ACTIVA con cupo que no aparecen en el reporte nutricional. La cobertura
+# por cupos se mide solo sobre las que SI aparecen, asi que sin esto el
+# tablero no podria decir sobre que porcion de la oferta esta midiendo.
+_usrp = os.path.join(REC, "uds_sin_reporte.json")
+UDS_SR = json.load(io.open(_usrp, encoding="utf-8")) if os.path.exists(_usrp) else []
+if UDS_SR:
+    _cu_sr = sum(u.get("cu") or 0 for u in UDS_SR)
+    _cu_si = sum(u.get("cu") or 0 for u in json.load(
+        io.open(os.path.join(REC, "uds.json"), encoding="utf-8")))
+    print(f"  uds sin reporte: {len(UDS_SR)} unidades con {_cu_sr} cupos quedan fuera "
+          f"del calculo de cobertura ({100.0 * _cu_sr / (_cu_sr + _cu_si):.1f} % de los cupos)")
+else:
+    print("  uds sin reporte: recursos/uds_sin_reporte.json no existe; "
+          "el tablero no podra declarar sobre que se midio la cobertura")
+
+print(f"vinculados: NN {VINC_NN} de {TOT_NN}  ·  GS {VINC_GS} de {TOT_GS}")
+
 # ---------------- calidad ----------------
 reglas = []
 for ln in open(os.path.join(D, "PANEL depuracion y calidad.txt"), encoding="utf-8"):
@@ -336,12 +411,31 @@ for ln in open(os.path.join(D, "PANEL depuracion y calidad.txt"), encoding="utf-
             # el origen va al final de la linea entre corchetes: "... [GUIA]"
             lns = ln.rstrip()
             origen = lns[lns.rfind("[") + 1:-1] if lns.endswith("]") else "PROPIA"
-            reglas.append({"cod": ln[:2], "amb": ln[6:9].strip(), "desc": ln[10:64].strip(),
+            # ln[:2] partia los codigos de tres caracteres (C10 -> "C1"),
+            # juntando varias reglas bajo un mismo rotulo. Se recorta por
+            # el ancho de la columna, no por dos caracteres.
+            reglas.append({"cod": ln[:6].strip(), "amb": ln[6:9].strip(), "desc": ln[10:64].strip(),
                            "n": int(ln[64:74].strip().replace(".", "")),
                            "pct": float(ln[74:82].strip().rstrip("%")),
                            "origen": origen})
         except ValueError:
             pass
+
+# reglas.csv es la fuente autorizada: trae el codigo y la descripcion
+# COMPLETOS. El parser de texto de arriba lee por posiciones fijas de
+# caracter y recorta la descripcion a 54; queda solo como respaldo para
+# cortes viejos, anteriores a que el ETL escribiera el CSV.
+_rcsv = os.path.join(D, "reglas.csv")
+if os.path.exists(_rcsv):
+    reglas = []
+    with open(_rcsv, encoding="utf-8-sig") as fh:
+        for r in csv.DictReader(fh):
+            reglas.append({"cod": r["cod"], "amb": r["ambito"], "desc": r["descripcion"],
+                           "acc": r["accion"], "origen": r["origen"],
+                           "n": int(r["marcados"]), "pct": round(float(r["pct"]), 2)})
+    print("reglas: %d leidas de reglas.csv" % len(reglas))
+else:
+    print("reglas: %d leidas del panel de texto (corte sin reglas.csv)" % len(reglas))
 
 
 # ---------------- metadata derivada del dato ----------------
@@ -438,8 +532,18 @@ with open(os.path.join(D, "gs_historial.csv"), encoding="utf-8-sig") as fh:
         if I(r["toma"]) is not None:
             HIST_GS_ROWS[r["doc"]].append(r)
 
+def _clase_imc_adulto(imc):
+    """Mismos cortes que clasificar_imc_adulto() en procesar_reportes.py, y
+    mismo orden que IMCA, para que la clase del historial y la de
+    gs_ultima_toma.csv sean el mismo numero."""
+    if imc is None:
+        return 0
+    return 1 if imc < 18.5 else 2 if imc < 25.0 else 3 if imc < 30.0 else 4
+
+
 def _toma_gs(r):
     _k = F(r["peso"]); _c = F(r["talla"]); _i = F(r["imc_gest"])
+    _a = F(r.get("imc_adulto"))
     return [
         I(r["toma"]),
         # estricto (no la variante con sinonimos de _gst_code_laxo): asi
@@ -454,6 +558,13 @@ def _toma_gs(r):
         I(r["sem_gest"]) if I(r["sem_gest"]) is not None else -1,
         _gst_code_laxo((r["est_gest"] or "").strip()),   # solo para mostrar (G["st"])
         r.get("marcas") or "",
+        # El IMC crudo de adulto y su clase viajan en el historial para que la
+        # vista filtrada por meses los TOME de aqui en vez de recalcularlos:
+        # asi es identica, digito a digito, a la que calculo el ETL. El peso
+        # sin redondear es el que usa la ganancia entre tomas.
+        round(_a, 1) if _a is not None else -1,
+        _clase_imc_adulto(_a),
+        _k if _k else -1,
     ]
 
 GS_HIST = [sorted((_toma_gs(r) for r in HIST_GS_ROWS.get(doc, [])), key=lambda x: x[0])
@@ -481,10 +592,24 @@ data = {
              "benef_nn": BENEF_NN, "benef_gs": BENEF_GS,
              "tmax": TCOM, "tmax_real": TMAX, "rezagados": REZAG,
              "gtmax": GTMAX, "faltantes": FALTAN, "publico": PUBLICO,
-             "uds_trimestre": json.load(io.open(os.path.join(REC, "uds_trimestre.json"), encoding="utf-8"))
-             if os.path.exists(os.path.join(REC, "uds_trimestre.json")) else None},
+             # Las dos lecturas de arriba descartan estado != VINCULADO. El
+             # filtro existia desde el principio pero no se declaraba en
+             # ninguna parte, y con 2 de cada 3 filas desvinculadas eso no
+             # es un detalle: el tablero tiene que decir sobre que poblacion
+             # esta calculando. La cabecera y el panel lateral lo usan.
+             "vinc_nn": VINC_NN, "tot_nn": TOT_NN,
+             # False = el reporte no trae Atalah (ni est_gest ni semanas de
+             # gestacion). El tablero NO debe pintar las fichas de estado
+             # nutricional gestacional: saldrian en 0,0 % y eso se lee como
+             # "no hay bajo peso" cuando lo que pasa es que no se midio.
+             "gs_atalah": GS_ATALAH,
+             "vinc_gs": VINC_GS, "tot_gs": TOT_GS,
+             "uds_trimestre": UDS_TRI},
     "dic": {"cz": dcz.a, "mun": dmun.a, "eas": deas.a, "serv": dserv.a, "uds": duds.a, "cu": dcu.a},
-    "cat": {"pt": PT, "te": TE, "pe": PE, "irc": IRC, "gst": GST},
+    "cat": {"pt": PT, "te": TE, "pe": PE, "irc": IRC, "gst": GST,
+             # las etiquetas describen la CLASE (imcc), no el valor del
+             # IMC (imca). Estaban colgadas del campo equivocado.
+             "imcc": IMCA_LB},
     "nn": C,
     "nn_hist": NN_HIST,
     "gdic": {"cz": gcz.a, "mun": gmun.a, "eas": geas.a, "uds": guds.a},
@@ -495,6 +620,11 @@ data = {
     "reglas": reglas,
     "mapa": json.load(io.open(os.path.join(REC, "mapa.json"), encoding="utf-8")),
     "uds": json.load(io.open(os.path.join(REC, "uds.json"), encoding="utf-8")),
+    # UDS ACTIVA con cupo que no aparecen en el reporte nutricional: van sin
+    # coordenada y en clave aparte, asi que no entran al mapa ni al indicador
+    # publicado. Solo sirven para declarar sobre que se midio la cobertura.
+    # Un corte viejo puede no traer el archivo: entonces no se declara nada.
+    "uds_sr": UDS_SR,
     "historico": {"nn": HIST_NN, "gs": HIST_GS},
     "calidad_extra": CALIDAD_EXTRA,
     "alias": {   # nombre en el reporte -> nombre en la cartografia
@@ -504,7 +634,14 @@ data = {
     },
 }
 datos_str = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-p = os.path.join(D, "datos_tablero.json")
+# Los dos builds escriben en rutas DISTINTAS. Antes compartian nombre, y la
+# corrida publica sobrescribia el JSON interno -- el que lleva las cedulas --
+# sin que nada quedara a la vista: mirando el archivo no se sabia cual de los
+# dos era, solo el meta.publico de dentro lo decia. De ahi a publicar dato
+# personal, o a archivar dato anonimizado creyendo que es el interno, hay un
+# descuido de distancia.
+SUF = "_publico" if PUBLICO else ""
+p = os.path.join(D, "datos_tablero%s.json" % SUF)
 with io.open(p, "w", encoding="utf-8") as fh:
     fh.write(datos_str)
 print("escrito", p, os.path.getsize(p) // 1024, "KB")
@@ -524,7 +661,11 @@ marcador = "const D = __DATOS__;"
 if marcador not in cuerpo:
     raise SystemExit("No se encontro el marcador __DATOS__ en " + plantilla)
 cuerpo = cuerpo.replace(marcador, "const D = " + datos_str + ";", 1)
-ph = os.path.join(OUT, "tablero.html")
+ph = os.path.join(OUT, "tablero%s.html" % SUF)
 with io.open(ph, "w", encoding="utf-8") as fh:
     fh.write(cuerpo)
-print("escrito", ph, os.path.getsize(ph) // 1024 // 1024, "MB  (listo para empaquetar_tablero.py)")
+print("escrito", ph, os.path.getsize(ph) // 1024 // 1024, "MB"
+      + ("  (ANONIMIZADO: documento y nombre reemplazados)" if PUBLICO
+         else "  (INTERNO: lleva documento y nombre reales)"))
+print("     para empaquetar: " + ("PUBLICO=1 " if PUBLICO else "")
+      + "python empaquetar.py <destino>")

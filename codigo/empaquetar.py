@@ -12,11 +12,31 @@ Este paso envuelve el cuerpo en un documento completo, con UTF-8 declarado.
 import io, os, sys, base64
 
 D = os.path.dirname(os.path.abspath(__file__))
-ORIGEN = os.path.join(D, "tablero.html")
-DESTINO = sys.argv[1] if len(sys.argv) > 1 else os.path.join(D, "tablero_autonomo.html")
+# PUBLICO=1 empaqueta el build anonimizado, igual que en generar_tablero.py.
+# Los dos builds viven en archivos distintos a proposito; antes compartian
+# nombre y este paso empaquetaba lo que hubiera quedado de ultimo.
+PUBLICO = os.environ.get("PUBLICO", "0") == "1"
+ORIGEN = os.path.join(D, "tablero_publico.html" if PUBLICO else "tablero.html")
+DESTINO = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+    D, "tablero_publico_autonomo.html" if PUBLICO else "tablero_autonomo.html")
 
 import datetime
+if not os.path.exists(ORIGEN):
+    raise SystemExit("No existe " + ORIGEN + "\nCorra primero "
+                     + ("PUBLICO=1 " if PUBLICO else "") + "generar_tablero.py")
 cuerpo = io.open(ORIGEN, encoding="utf-8").read()
+
+# Red de seguridad: que el archivo diga lo mismo que el modo pedido. Si se
+# empaqueta como publico algo que trae documento y nombre reales, el error
+# no se ve hasta que ya esta en internet.
+_marca = '"publico":true' in cuerpo.replace(" ", "")
+if PUBLICO and not _marca:
+    raise SystemExit("ABORTA: " + ORIGEN + " no esta anonimizado (meta.publico "
+                     "no es true). No se empaqueta como publico.")
+if not PUBLICO and _marca:
+    raise SystemExit("ABORTA: " + ORIGEN + " viene anonimizado (meta.publico "
+                     "es true) y se pidio el empaquetado interno.")
+print("origen: %s  (%s)" % (ORIGEN, "anonimizado" if _marca else "interno"))
 
 # favicon: red de nodos, calcada del boceto del equipo (esferas con
 # degradado radial + sombra + halo organico de fondo) pero con los verdes
