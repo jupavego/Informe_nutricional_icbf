@@ -1057,15 +1057,34 @@ const COLS_GS = [
   { lb: "Municipio", v: i => GDIC.mun[G.mun[i]] || "—" },
   { lb: "Entidad contratista", v: i => GDIC.eas[G.eas[i]] || "—" },
   { lb: "Unidad de servicio", v: i => GDIC.uds[G.uds[i]] || "—" },
-  { lb: "Semanas de gestación", num: 1, v: i => G.sg[i] > 0 ? String(G.sg[i]) : "—", o: i => op(G.sg[i]) },
+  /* Las columnas 7, 10, 11, 12 y 13 dependen de las semanas de gestacion o
+     de los controles prenatales. Cuando el corte no los trae, las cinco
+     saldrian en "—" y, peor, las dos que las tablas usan para ORDENAR
+     (ordenar: 9 - OFFSET_GS -> "IMC"; 12 - OFFSET_GS -> "Riesgo
+     gestacional") dejarian las tablas sin orden util. Por eso se
+     SUSTITUYEN en su misma posicion, nunca se quitan: correr los indices
+     haria que cada tabla ordenara por otra columna. */
+  (D.meta.gs_atalah === false
+    ? { lb: "Mes de la toma", num: 1, v: i => G.tm[i] > 0 ? MES_LB[G.tm[i]] : "—", o: i => op(G.tm[i]) }
+    : { lb: "Semanas de gestación", num: 1, v: i => G.sg[i] > 0 ? String(G.sg[i]) : "—", o: i => op(G.sg[i]) }),
   { lb: "Peso (kg)", num: 1, v: i => nd(G.kg[i]), o: i => op(G.kg[i]) },
   { lb: "Talla (cm)", num: 1, v: i => nd(G.cm[i]), o: i => op(G.cm[i]) },
-  { lb: "IMC", num: 1, v: i => nd(G.imc[i]), o: i => op(G.imc[i]) },
-  { lb: "Estado nutricional", v: i => LB_GST[G.st[i]] || "—", o: i => G.st[i],
-    cls: i => G.st[i] === 1 ? "mal" : G.st[i] === 2 ? "bien" : "" },
-  { lb: "Controles prenatales", num: 1, v: i => G.ctl[i] >= 0 ? String(G.ctl[i]) : "—", o: i => op(G.ctl[i]) },
-  { lb: "Riesgo gestacional", v: i => LB_IRC[G.irc[i]] || "—", o: i => G.irc[i],
-    cls: i => G.irc[i] >= 3 ? "mal" : "" },
+  (D.meta.gs_atalah === false
+    ? { lb: "IMC recalculado", num: 1, v: i => nd(G.imca[i]), o: i => op(G.imca[i]) }
+    : { lb: "IMC", num: 1, v: i => nd(G.imc[i]), o: i => op(G.imc[i]) }),
+  (D.meta.gs_atalah === false
+    ? { lb: "IMC crudo (adulto)", v: i => (CAT.imcc && CAT.imcc[G.imcc[i]]) || "—", o: i => G.imcc[i],
+        cls: i => G.imcc[i] === 1 ? "mal" : G.imcc[i] === 4 ? "mal" : G.imcc[i] === 2 ? "bien" : "" }
+    : { lb: "Estado nutricional", v: i => LB_GST[G.st[i]] || "—", o: i => G.st[i],
+        cls: i => G.st[i] === 1 ? "mal" : G.st[i] === 2 ? "bien" : "" }),
+  (D.meta.gs_atalah === false
+    ? { lb: "Controles prenatales", v: () => "sin fuente", o: () => 0 }
+    : { lb: "Controles prenatales", num: 1, v: i => G.ctl[i] >= 0 ? String(G.ctl[i]) : "—", o: i => op(G.ctl[i]) }),
+  (D.meta.gs_atalah === false
+    ? { lb: "Ganancia (kg/mes)", num: 1, v: i => G.gan[i] > -900 ? nd(G.gan[i]) : "—",
+        o: i => G.gan[i] > -900 ? G.gan[i] : null, cls: i => G.gan[i] > -900 && G.gan[i] < 0 ? "mal" : "" }
+    : { lb: "Riesgo gestacional", v: i => LB_IRC[G.irc[i]] || "—", o: i => G.irc[i],
+        cls: i => G.irc[i] >= 3 ? "mal" : "" }),
   { lb: "Grupo étnico", v: i => ETN[G.et[i]] || "—", o: i => G.et[i] },
 ];
 
@@ -1486,6 +1505,11 @@ function nivelTerritorio() {
    graficos se recalculan sobre el subconjunto resultante.
    ===================================================================== */
 let FCZ = -1, FMUN = -1, FEAS = -1, TAB = "semaforo";
+/* FVIN: -1 toda la poblacion medida (por defecto), 1 solo quienes siguen
+   VINCULADOS en su ultima toma, 0 solo los DESVINCULADOS. El dato viene en
+   N.vi / G.vi desde el 2026-12-09; antes el tablero descartaba en silencio
+   a los desvinculados y no habia nada que filtrar. */
+let FVIN = -1;
 /* Set de meses (numero de "toma") incluidos, o null = todos. Vacio (size
    0, no null) representa "se desmarcaron todos" -- ver toggleMeses(). */
 let FMES = null;
@@ -1534,7 +1558,8 @@ const TRIM_LBL_G = D.meta.uds_trimestre && D.meta.uds_trimestre.lbl;
 const HT = 0, HPT = 1, HTE = 2, HPE = 3, HZTE = 4, HZPE = 5, HZPT = 6, HEM = 7,
       HCR = 8, HCAN = 9, HFTLC = 10, HKG = 11, HCM = 12, HPB = 13, HPC = 14,
       HFL = 15, HFCYD = 16, HFVAC = 17, HMK = 18;
-const GT = 0, HGST = 1, GCTL = 2, GKG = 3, GCM = 4, GIMC = 5, GED = 6, GSG = 7, GSTL = 8, GMK = 9;
+const GT = 0, HGST = 1, GCTL = 2, GKG = 3, GCM = 4, GIMC = 5, GED = 6, GSG = 7, GSTL = 8, GMK = 9,
+      GIMCA = 10, GIMCC = 11, GKGR = 12;   /* IMC crudo, su clase, peso sin redondear */
 
 const S_PT_C = [null, 100, 90, 40, 0, 25, 50, 70];
 const S_TE_C = [null, 70, 30, 0];
@@ -1665,7 +1690,11 @@ function construirVistaNN(mesesSet) {
 function construirVistaGS(mesesSet) {
   const base = D.gs, hists = D.gs_hist;
   const out = { doc: [], nombre: [], cz: [], mun: [], eas: [], uds: [], st: [], ed: [],
-    tm: [], ctl: [], irg: [], irc: [], sg: [], et: [], kg: [], cm: [], imc: [] };
+    tm: [], ctl: [], irg: [], irc: [], sg: [], et: [], kg: [], cm: [], imc: [],
+    /* imca/imcc/gan FALTABAN aqui: todas las vistas de gestantes del corte
+       sin Atalah los leen, de modo que cualquier filtro de Meses dejaba
+       G.imcc en undefined y rompia la pantalla. */
+    imca: [], imcc: [], gan: [] };
   for (let i = 0; i < base.doc.length; i++) {
     const seleccion = sel(hists[i] || [], mesesSet);
     if (!seleccion.length) continue;
@@ -1673,10 +1702,58 @@ function construirVistaGS(mesesSet) {
     out.doc.push(base.doc[i]); out.nombre.push(base.nombre[i]);
     out.cz.push(base.cz[i]); out.mun.push(base.mun[i]); out.eas.push(base.eas[i]); out.uds.push(base.uds[i]);
     out.st.push(row[GSTL]); out.ed.push(base.ed[i]); out.tm.push(row[GT]); out.ctl.push(row[GCTL]);
-    out.irg.push(r.irg == null ? -1 : r.irg); out.irc.push(r.irc); out.sg.push(row[GSG]); out.et.push(base.et[i]);
+    /* Si el ETL no calculo el indice de riesgo gestacional (le faltan los
+       tres componentes), el navegador tampoco lo inventa al filtrar: el ETL
+       publica irg vacio y clasificacion "SIN INDICADOR", que son -1 y 0. */
+    const sinIrg = D.meta.gs_atalah === false;
+    out.irg.push(sinIrg ? -1 : (r.irg == null ? -1 : r.irg));
+    out.irc.push(sinIrg ? 0 : r.irc);
+    out.sg.push(row[GSG]); out.et.push(base.et[i]);
     out.kg.push(row[GKG]); out.cm.push(row[GCM]); out.imc.push(row[GIMC]);
+    /* el IMC crudo y su clase se TOMAN de la toma seleccionada, no se
+       recalculan: asi coinciden exactamente con lo que calculo el ETL */
+    out.imca.push(row[GIMCA] === undefined ? -1 : row[GIMCA]);
+    out.imcc.push(row[GIMCC] === undefined ? 0 : row[GIMCC]);
+    /* Si el filtro no recorto nada, la ganancia del ETL es la autoridad:
+       recalcularla en JS solo introduce diferencias de ultimo bit (ver
+       redondeoPython). Si el filtro si recorta, se calcula aqui. */
+    out.gan.push(seleccion.length === (hists[i] || []).length
+      ? base.gan[i]
+      : gananciaDeSeleccion(seleccion));
   }
   return out;
+}
+
+/* Ganancia de peso en kg por mes dentro de la seleccion de meses. Misma
+   formula que procesar_reportes.py: sobre las tomas con peso, ordenadas por
+   mes, kg = round(ultimo - primero, 1) y kg/mes = round(kg / meses, 2), con
+   meses = ultima toma - primera toma. El centinela es -999 porque 0,0 y los
+   valores negativos son ganancias validas. */
+function gananciaDeSeleccion(sel) {
+  const s = sel.filter(x => x[GT] != null && x[GKGR] !== undefined && x[GKGR] > 0)
+               .sort((a, b) => a[GT] - b[GT]);
+  if (s.length < 2) return -999;
+  const meses = s[s.length - 1][GT] - s[0][GT];
+  if (meses <= 0) return -999;
+  const kg = redondeoPython(s[s.length - 1][GKGR] - s[0][GKGR], 1);
+  return redondeoPython(kg / meses, 2);
+}
+
+/* round() de Python resuelve los empates exactos AL PAR, y Math.round de JS
+   los sube siempre: round(1.625, 2) da 1.62 en Python y 1.63 en JS. La
+   ganancia de peso cae en un empate exacto con frecuencia (pesos anotados a
+   ,0 y ,5 sobre un numero entero de meses), asi que la vista filtrada tiene
+   que redondear como el ETL o se desvia en el ultimo digito. */
+function redondeoPython(x, dec) {
+  const f = Math.pow(10, dec);
+  const y = x * f;
+  const piso = Math.floor(y);
+  const resto = y - piso;
+  let r;
+  if (resto > 0.5) r = piso + 1;
+  else if (resto < 0.5) r = piso;
+  else r = (piso % 2 === 0) ? piso : piso + 1;
+  return r / f;
 }
 /* memoiza por firma de FMES: idxNN/idxGS y refrescarFiltros() llaman a
    render() -> aplicarFiltroMeses() varias veces por interaccion, y
@@ -1697,6 +1774,18 @@ function aplicarFiltroMeses() {
    o edad), pero SI respeta los filtros geograficos ya activos en el
    tablero. Las UDS sin cupo conocido en el reporte de Unidades de
    Servicio quedan afuera para no distorsionar el porcentaje. */
+/* Numerador de la cobertura segun el filtro de vinculacion: uds.json trae
+   bt (todos los beneficiarios unicos del trimestre) y btv (solo los que
+   siguen VINCULADOS en su ultima toma, con la misma definicion que N.vi).
+   Sin esto, filtrar por vinculacion cambiaba todas las pestanas MENOS la
+   cobertura, que seguia mostrando el total: justo el tipo de incoherencia
+   silenciosa que este tablero existe para no tener. */
+const btDe = u => FVIN === 1 ? (u.btv || 0)
+  : FVIN === 0 ? ((u.bt || 0) - (u.btv || 0)) : (u.bt || 0);
+/* La cobertura de UNA unidad, recalculada con ese numerador. u.cb viene
+   precalculada sobre toda la poblacion y no sirve con el filtro puesto. */
+const cbDe = u => u.cu ? 100 * btDe(u) / u.cu : null;
+
 function cobUdsFiltro() {
   let cu = 0, bt = 0;
   (D.uds || []).forEach(u => {
@@ -1704,9 +1793,80 @@ function cobUdsFiltro() {
     if (FCZ >= 0 && u.cz !== DIC.cz[FCZ]) return;
     if (FMUN >= 0 && u.mu !== DIC.mun[FMUN]) return;
     if (FEAS >= 0 && u.e !== DIC.eas[FEAS].slice(0, 46)) return;
-    cu += u.cu; bt += (u.bt || 0);
+    cu += u.cu; bt += btDe(u);
   });
   return { cu: cu, bt: bt, pct: cu > 0 ? 100 * bt / cu : null };
+}
+/* Las UDS ACTIVA con cupo que NO aparecen en el reporte nutricional del
+   corte. No estan en D.uds -- no tienen coordenada y no entran al mapa ni
+   al indicador publicado -- pero hay que poder decir cuanto cupo se quedo
+   fuera del denominador, porque si no la cobertura se lee como si fuera
+   sobre toda la oferta contratada. Respeta los mismos filtros geograficos
+   que cobUdsFiltro(), para que la cifra declarada corresponda a lo que se
+   esta viendo. */
+function cobSinReporteFiltro() {
+  let n = 0, cu = 0;
+  (D.uds_sr || []).forEach(u => {
+    if (u.cu == null) return;
+    if (FCZ >= 0 && u.cz !== DIC.cz[FCZ]) return;
+    if (FMUN >= 0 && u.mu !== DIC.mun[FMUN]) return;
+    if (FEAS >= 0 && u.e !== DIC.eas[FEAS].slice(0, 46)) return;
+    n++; cu += u.cu;
+  });
+  return { n: n, cu: cu };
+}
+/* El aviso que acompana a la cobertura por cupos, en el semaforo y en el
+   mapa: dice sobre que porcion de la oferta esta medida la cifra y cual
+   seria con todo el cupo contratado en el denominador. Devuelve null
+   cuando no hay nada que declarar (corte sin el recurso, o ninguna unidad
+   fuera con el filtro activo). */
+/* Unidades que SI entregaron dato nutricional pero no figuran en el censo
+   de unidades activas -- normalmente porque ya cerraron. Sus beneficiarios
+   cuentan en todas las cifras de este tablero; lo que no tienen es cupo ni
+   coordenada, asi que faltan en el mapa y en la cobertura por cupo. Es un
+   dato global del corte: no se filtra, y por eso se dice tal cual. */
+/* Con el filtro de vinculacion puesto, el numerador de la cobertura se
+   parte pero el DENOMINADOR no: un cupo contratado no es "de vinculados"
+   ni "de desvinculados". Hay que decir que se esta leyendo, o el numero
+   se confunde con la cobertura del programa. */
+function notaCobVinc() {
+  if (FVIN < 0) return null;
+  const q = FVIN === 1 ? "siguen vinculados" : "ya están desvinculados";
+  return "<b>Cómo leer esta cobertura con el filtro puesto.</b> El numerador sí "
+    + "responde al filtro: cuenta solo a los beneficiarios del trimestre que <b>" + q
+    + "</b> en su última toma. El <b>denominador no</b>, porque un cupo contratado no "
+    + "se reparte entre vinculados y desvinculados: sigue siendo el cupo completo de cada "
+    + "unidad. Así que esto no es «la cobertura del programa entre "
+    + (FVIN === 1 ? "los vinculados" : "los desvinculados") + "», sino <b>qué parte "
+    + "del cupo contratado ocupa ese grupo</b>. Para la cobertura del programa, quite el "
+    + "filtro de vinculación.";
+}
+function notaSinCenso() {
+  const u = D.meta.uds_trimestre;
+  if (!u || !u.sc_benef || !u.benef_tot) return null;
+  return "<b>Qué falta en el mapa.</b> <b>" + mil(u.sc_uds) + "</b> unidades de servicio "
+    + "entregaron valoraciones en este corte pero <b>no figuran en el censo de unidades "
+    + "activas</b>, normalmente porque ya cerraron. Son <b>" + mil(u.sc_benef) + "</b> "
+    + "beneficiarios, el <b>" + p1(100 * u.sc_benef / u.benef_tot) + "</b> del total. "
+    + "Esos registros <b>sí cuentan</b> en todas las cifras del tablero: en el semáforo, "
+    + "en los perfiles y en los índices. Lo que no tienen es cupo contratado ni coordenada, "
+    + "así que no se pueden dibujar aquí ni entrar en la cobertura por cupo. "
+    + "El mapa muestra dónde se atendió, no cuánta población se atendió.";
+}
+function notaCobSinReporte() {
+  const cob = cobUdsFiltro(), sr = cobSinReporteFiltro();
+  if (!sr.n || cob.pct == null || !cob.cu) return null;
+  const total = cob.cu + sr.cu;
+  return "<b>Sobre qué está medida esta cobertura.</b> El porcentaje sale de las unidades "
+    + "de servicio que <b>sí reportaron</b> al menos un registro con toma. Otras <b>"
+    + mil(sr.n) + "</b> unidades activas con cupo &mdash;<b>" + mil(sr.cu) + "</b> cupos, el <b>"
+    + p1(100 * sr.cu / total) + "</b> del cupo contratado&mdash; no aparecen en el reporte "
+    + "nutricional de este corte, así que no están en el denominador: su cobertura cero no baja "
+    + "el resultado. Con todo el cupo contratado abajo, la cobertura sería del <b>"
+    + p1(100 * cob.bt / total) + "</b> en lugar del <b>" + p1(cob.pct) + "</b>. "
+    + "No todas esas unidades son incumplimiento: puede haber contratación posterior al "
+    + "trimestre, cierre a mitad de periodo o servicios no sujetos a seguimiento nutricional. "
+    + "Lo que no se puede es leer el " + p1(cob.pct) + " como cobertura de toda la oferta.";
 }
 const COLS_UDS_COB = [
   { lb: "Unidad de servicio", v: u => u.n },
@@ -1714,9 +1874,9 @@ const COLS_UDS_COB = [
   { lb: "Municipio", v: u => u.mu },
   { lb: "Entidad contratista", v: u => u.e },
   { lb: "Cupos UDS", num: 1, v: u => mil(u.cu), o: u => u.cu },
-  { lb: "Con toma en el trimestre", num: 1, v: u => mil(u.bt || 0), o: u => u.bt || 0 },
-  { lb: "Cobertura", num: 1, v: u => p1(u.cb), o: u => u.cb,
-    cls: u => u.cb < 60 ? "mal" : u.cb >= 100 ? "bien" : "" },
+  { lb: "Con toma en el trimestre", num: 1, v: u => mil(btDe(u)), o: u => btDe(u) },
+  { lb: "Cobertura", num: 1, v: u => p1(cbDe(u)), o: u => cbDe(u),
+    cls: u => cbDe(u) == null ? "" : cbDe(u) < 60 ? "mal" : cbDe(u) >= 100 ? "bien" : "" },
 ];
 
 
@@ -1748,6 +1908,7 @@ function idxNN() {
     if (FCZ >= 0 && N.cz[i] !== FCZ) continue;
     if (FMUN >= 0 && N.mun[i] !== FMUN) continue;
     if (FEAS >= 0 && N.eas[i] !== FEAS) continue;
+    if (FVIN >= 0 && N.vi[i] !== FVIN) continue;
     out.push(i);
   }
   return out;
@@ -1763,6 +1924,7 @@ function idxGS() {
     if (FCZ >= 0 && G.cz[i] !== cz) continue;
     if (FMUN >= 0 && G.mun[i] !== mu) continue;
     if (FEAS >= 0 && G.eas[i] !== ea) continue;
+    if (FVIN >= 0 && G.vi[i] !== FVIN) continue;
     out.push(i);
   }
   return out;
@@ -1885,6 +2047,24 @@ function vSemaforo() {
   if (!a.n) { s.append(vacio("Ningún beneficiario con la combinación de filtros seleccionada.")); return; }
   const cob = cobUdsFiltro();
   const cobLbl = D.meta.uds_trimestre && D.meta.uds_trimestre.lbl ? D.meta.uds_trimestre.lbl : null;
+  /* el recurso de cupos puede venir de otro corte: generar_tablero.py lo
+     detecta comparando la toma maxima y deja la constancia aqui */
+  const cobDesfase = (D.meta.uds_trimestre && D.meta.uds_trimestre.desfase) || null;
+  if (cobDesfase) s.append(lectura("<b>Atención con la cobertura por cupos.</b> Los cupos y las "
+    + "unidades de servicio de esta pantalla salieron de un corte cuya última toma es la <b>"
+    + cobDesfase.uds + "</b>, mientras que las valoraciones nutricionales llegan hasta la toma <b>"
+    + cobDesfase.nutricional + "</b>. La cobertura que se muestra abajo <b>compara dos periodos "
+    + "distintos</b> y el rótulo del trimestre no corresponde al de las valoraciones. El resto "
+    + "del tablero no está afectado."));
+  /* la cobertura por cupos se mide solo sobre las UDS que reportaron: hay
+     que decir cuanto cupo quedo fuera del denominador, o la cifra se lee
+     como si fuera sobre toda la oferta contratada */
+  const cobNota = notaCobSinReporte();
+  if (cobNota) s.append(lectura(cobNota));
+  const scNota = notaSinCenso();
+  if (scNota) s.append(lectura(scNota));
+  const cvNota = notaCobVinc();
+  if (cvNota) s.append(lectura(cvNota));
   /* las tarjetas de gestantes ya llevan su propio "Personas gestantes"
      mas abajo; estas seis, en cambio, arrancaban sin ningun encabezado
      que aclarara que hablan de niñas y niños */
@@ -1903,7 +2083,13 @@ function vSemaforo() {
         lead: "Beneficiarios únicos con una toma en el trimestre " + (cobLbl || "más reciente completo")
           + " frente al cupo autorizado de cada unidad de servicio (reporte de Unidades de Servicio). "
           + "Ordenadas de menor a mayor cobertura: arriba, las que menos están usando su cupo contratado.",
-        pie: "Las unidades sin cupo conocido en el reporte de Unidades de Servicio no aparecen en esta lista." },
+        pie: "Esta lista trae solo las unidades que <b>sí reportaron</b> al menos un registro "
+          + "con toma en el corte, que son las mismas con las que está calculado el porcentaje. "
+          + (cobSinReporteFiltro().n
+            ? "Las <b>" + mil(cobSinReporteFiltro().n) + "</b> unidades activas con cupo que no "
+              + "aparecen en el reporte nutricional (<b>" + mil(cobSinReporteFiltro().cu)
+              + "</b> cupos) no están aquí ni en el denominador: véase el aviso de la pestaña Semáforo."
+            : "En este corte no hay unidades activas con cupo fuera del cálculo.") },
       v: cob.pct != null ? p1(cob.pct) : "—",
       d: "cupos UDS" + (cobLbl ? " · trim. " + cobLbl : ""),
       frac: cob.pct != null ? cob.pct / 100 : null, spc: "var(--icbf-verde)",
@@ -2110,15 +2296,34 @@ function vSemaforo() {
       { t: "Gestantes vinculadas", v: mil(g.n), d: "última toma del periodo", cls: "neut",
         tabla: { t: "Gestantes vinculadas", idx: () => gix, cols: COLS_GS, ordenar: 12 - OFFSET_GS, asc: true,
           lead: "Las <b>" + mil(g.n) + "</b> gestantes vinculadas del conjunto filtrado, en su última toma." } },
-      { t: "Exceso de peso", v: p1(pct(g.sobre + g.obes, g.n)), d: mil(g.sobre + g.obes) + " gestantes", cls: "warn",
-        tabla: { t: "Sobrepeso u obesidad gestacional", idx: () => gix.filter(i => G.st[i] === 3 || G.st[i] === 4), cols: COLS_GS, ordenar: 9 - OFFSET_GS,
-          lead: "Las <b>" + mil(g.sobre + g.obes) + "</b> gestantes con sobrepeso u obesidad para su semana de gestación." } },
-      { t: "Bajo peso", v: p1(pct(g.bajo, g.n)), d: mil(g.bajo) + " gestantes", cls: "crit",
-        tabla: { t: "Bajo peso gestacional", idx: () => gix.filter(i => G.st[i] === 1), cols: COLS_GS, ordenar: 9 - OFFSET_GS, asc: true,
-          lead: "Las <b>" + mil(g.bajo) + "</b> gestantes con IMC por debajo de lo esperado para su semana de gestación." } },
-      { t: "IMC adecuado", v: p1(pct(g.adec, g.n)), d: mil(g.adec) + " gestantes", cls: "good",
-        tabla: { t: "IMC adecuado para la edad gestacional", idx: () => gix.filter(i => G.st[i] === 2), cols: COLS_GS,
-          lead: "Las <b>" + mil(g.adec) + "</b> gestantes con IMC adecuado para su semana de gestación." } },
+      /* Las tres fichas del medio dependen de la clasificación de Atalah.
+         Cuando el reporte no la trae, G.st vale 0 para todas y saldrían en
+         0,0 % — en el Semáforo, que es lo primero que se ve, eso se lee
+         como "no hay bajo peso en las gestantes". Se cambian por el IMC
+         crudo, que sí se puede calcular, con el rótulo que lo aclara. */
+      ...(D.meta.gs_atalah === false ? (() => { const r = resumenGSimc(gix); return [
+        { t: "IMC crudo 30 o más", v: p1(pct(r.obes, r.n)), d: mil(r.obes) + " gestantes", cls: "warn",
+          tabla: { t: "IMC crudo de 30 o más", cols: COLS_GS, idx: () => gix.filter(i => G.imcc[i] === 4),
+            lead: "Las <b>" + mil(r.obes) + "</b> gestantes con IMC de 30 o más calculado desde peso y talla. <b>No es Atalah</b>: el reporte dejó de traer las semanas de gestación, así que no se puede decir si es exceso de peso para su etapa del embarazo." } },
+        { t: "IMC crudo bajo 18,5", v: p1(pct(r.bajo, r.n)), d: mil(r.bajo) + " gestantes", cls: "crit",
+          tabla: { t: "IMC crudo bajo 18,5", cols: COLS_GS, idx: () => gix.filter(i => G.imcc[i] === 1),
+            lead: "Las <b>" + mil(r.bajo) + "</b> gestantes con IMC calculado por debajo de 18,5. Es el grupo a mirar primero: en el embarazo un IMC bajo casi nunca es adecuado." } },
+        { t: "Perdió peso", v: (() => { const q = gix.map(i => G.gan[i]).filter(x => x > -900); return q.length ? p1(pct(q.filter(x => x < 0).length, q.length)) : "—"; })(),
+          d: "entre la primera y la última toma", cls: "crit",
+          tabla: { t: "Gestantes que perdieron peso entre tomas", cols: COLS_GS,
+            idx: () => gix.filter(i => G.gan[i] > -900 && G.gan[i] < 0),
+            lead: "Las gestantes cuyo peso <b>bajó</b> entre la primera y la última toma del periodo. En el embarazo siempre hay que verificarlo: o es una pérdida real que necesita atención, o es un error de medición." } },
+      ]; })() : [
+        { t: "Exceso de peso", v: p1(pct(g.sobre + g.obes, g.n)), d: mil(g.sobre + g.obes) + " gestantes", cls: "warn",
+          tabla: { t: "Sobrepeso u obesidad gestacional", idx: () => gix.filter(i => G.st[i] === 3 || G.st[i] === 4), cols: COLS_GS, ordenar: 9 - OFFSET_GS,
+            lead: "Las <b>" + mil(g.sobre + g.obes) + "</b> gestantes con sobrepeso u obesidad para su semana de gestación." } },
+        { t: "Bajo peso", v: p1(pct(g.bajo, g.n)), d: mil(g.bajo) + " gestantes", cls: "crit",
+          tabla: { t: "Bajo peso gestacional", idx: () => gix.filter(i => G.st[i] === 1), cols: COLS_GS, ordenar: 9 - OFFSET_GS, asc: true,
+            lead: "Las <b>" + mil(g.bajo) + "</b> gestantes con IMC por debajo de lo esperado para su semana de gestación." } },
+        { t: "IMC adecuado", v: p1(pct(g.adec, g.n)), d: mil(g.adec) + " gestantes", cls: "good",
+          tabla: { t: "IMC adecuado para la edad gestacional", idx: () => gix.filter(i => G.st[i] === 2), cols: COLS_GS,
+            lead: "Las <b>" + mil(g.adec) + "</b> gestantes con IMC adecuado para su semana de gestación." } },
+      ]),
       { t: "Con discapacidad", v: mil(gsDiscFiltro().length), d: "con toma en el periodo", cls: "neut",
         tabla: { t: "Gestantes con discapacidad", cols: COLS_GS_DISC, idx: gsDiscFiltro,
           lead: "Las <b>" + mil(gsDiscFiltro().length) + "</b> gestantes con discapacidad registrada que tuvieron al menos una toma, estén vinculadas o no en este momento." } },
@@ -2404,10 +2609,106 @@ function vCritica() {
   if (total > 500) s.append(el("p", "note", `Se muestran los primeros 500 de ${mil(total)} beneficiarios en el orden actual.`));
 }
 
+/* ---------- gestantes cuando el reporte no trae Atalah ----------
+   Desde el corte de diciembre de 2026 el sistema dejó de entregar
+   "Est.nutr. gestante" y "Semanas de gestación". Sin edad gestacional no
+   hay clasificación de Atalah, y G.st queda en 0 para todas: las fichas
+   habituales mostrarían 0,0 % de bajo peso gestacional, que cualquiera lee
+   como "no hay bajo peso" cuando lo cierto es que no se midió. Mientras
+   falte la fuente, esta vista muestra únicamente lo que sí se puede
+   calcular con peso, talla y fecha de valoración. */
+const MES_LB = ["", "enero", "febrero", "marzo", "abril", "mayo", "junio",
+  "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+const IMCA4 = [
+  { k: 1, lb: "Bajo peso (IMC menor a 18,5)", c: "var(--d2)" },
+  { k: 2, lb: "Normal (18,5 a 24,9)", c: "var(--ok)" },
+  { k: 3, lb: "Sobrepeso (25 a 29,9)", c: "var(--e2)" },
+  { k: 4, lb: "Obesidad (IMC 30 o más)", c: "var(--e3)" },
+];
+const CAT_IMCA = "IMC crudo con cortes de persona adulta — NO es Atalah";
+
+function resumenGSimc(ix) {
+  const r = { n: ix.length, imcc: new Array(5).fill(0) };
+  for (const i of ix) r.imcc[G.imcc[i]]++;
+  r.bajo = r.imcc[1]; r.norm = r.imcc[2]; r.sobre = r.imcc[3]; r.obes = r.imcc[4];
+  return r;
+}
+
+function gestantesSinAtalah(s, ix) {
+  const r = resumenGSimc(ix);
+  const gan = ix.map(i => G.gan[i]).filter(x => x > -900);
+  const pierde = gan.filter(x => x < 0).length;
+  s.append(lectura("<b>El estado nutricional gestacional no se puede calcular en este corte.</b> "
+    + "El reporte del sistema dejó de entregar las semanas de gestación y la clasificación "
+    + "nutricional de la gestante, y sin edad gestacional no hay clasificación de Atalah. "
+    + "Por eso esta vista no muestra bajo peso ni sobrepeso <i>gestacional</i>, y el "
+    + "<b>índice de riesgo gestacional no aparece</b>: sus tres componentes se quedaron sin fuente. "
+    + "Lo que sigue es lo único que se puede medir con peso, talla y fecha: el "
+    + "<b>IMC crudo</b> con los cortes de persona adulta y la <b>ganancia de peso entre tomas</b>. "
+    + "El IMC crudo no es un diagnóstico: un mismo valor significa cosas distintas en la "
+    + "semana 10 y en la semana 38, así que sirve para decidir a quién visitar primero, "
+    + "no para clasificar a nadie."));
+  s.append(tiles([
+    { t: "Gestantes vinculadas", f: "gest", v: mil(r.n), d: "última toma del periodo", cls: "neut",
+      tabla: { t: "Gestantes vinculadas", idx: () => ix, cols: COLS_GS, ordenar: 12 - OFFSET_GS, asc: true,
+        lead: "Las <b>" + mil(r.n) + "</b> gestantes vinculadas del conjunto filtrado, en su última toma." } },
+    { t: "IMC crudo de 30 o más", v: p1(pct(r.obes, r.n)), d: mil(r.obes) + " gestantes", cls: "crit",
+      tabla: { t: "IMC crudo de 30 o más", cols: COLS_GS, idx: () => ix.filter(i => G.imcc[i] === 4),
+        lead: "Las <b>" + mil(r.obes) + "</b> gestantes cuyo IMC calculado desde peso y talla llega a 30 o más. Sin las semanas de gestación no se puede decir si es exceso de peso para su etapa del embarazo." } },
+    { t: "IMC crudo bajo 18,5", v: p1(pct(r.bajo, r.n)), d: mil(r.bajo) + " gestantes", cls: "warn",
+      tabla: { t: "IMC crudo bajo 18,5", cols: COLS_GS, idx: () => ix.filter(i => G.imcc[i] === 1),
+        lead: "Las <b>" + mil(r.bajo) + "</b> gestantes con IMC calculado por debajo de 18,5. Es el grupo a mirar primero: en el embarazo un IMC bajo casi nunca es adecuado." } },
+    { t: "Perdió peso entre tomas", v: gan.length ? p1(pct(pierde, gan.length)) : "—",
+      d: gan.length ? mil(pierde) + " de " + mil(gan.length) + " con 2 tomas" : "sin segunda toma", cls: "crit",
+      tabla: { t: "Gestantes que perdieron peso entre tomas", cols: COLS_GS,
+        idx: () => ix.filter(i => G.gan[i] > -900 && G.gan[i] < 0),
+        lead: "Las gestantes cuyo peso <b>bajó</b> entre la primera y la última toma del periodo. En el embarazo esto siempre hay que verificarlo: o es una pérdida real que necesita atención, o es un error de medición." } },
+  ]));
+  const agrupar = (col, dic, min) => {
+    const m = new Map();
+    for (const i of ix) { const k = G[col][i]; (m.get(k) || m.set(k, []).get(k)).push(i); }
+    return [...m.entries()].filter(([, v]) => v.length >= min)
+      .map(([k, v]) => ({ lb: dic[k], d: obj(resumenGSimc(v).imcc), n: v.length }))
+      .sort((a, b) => b.n - a.n).slice(0, 20);
+  };
+  if (FCZ < 0) { s.append(h2("IMC crudo por centro zonal", "gest"));
+    s.append(stacked(agrupar("cz", GDIC.cz, 1), IMCA4, CAT_IMCA)); }
+  const pm = agrupar("mun", GDIC.mun, FCZ >= 0 ? 5 : 40);
+  if (pm.length > 1) { s.append(h2("Municipio de la unidad de servicio"));
+    s.append(stacked(pm, IMCA4, CAT_IMCA)); }
+  if (FEAS < 0) {
+    const pe = agrupar("eas", GDIC.eas, FCZ >= 0 ? 10 : 60);
+    if (pe.length > 1) { s.append(h2("Entidad contratista"));
+      s.append(stacked(pe.map(x => ({ ...x, lb: x.lb.slice(0, 44) })), IMCA4, CAT_IMCA)); }
+  }
+  const pEd = new Map();
+  for (const i of ix) {
+    const e = G.ed[i];
+    const ke = e < 0 ? "sin dato" : e < 18 ? "menor de 18" : e < 25 ? "18 a 24" : e < 35 ? "25 a 34" : "35 y más";
+    (pEd.get(ke) || pEd.set(ke, []).get(ke)).push(i);
+  }
+  s.append(h2("Edad de la gestante", "gest"));
+  s.append(stacked(["menor de 18", "18 a 24", "25 a 34", "35 y más"].filter(k => (pEd.get(k) || []).length >= 8)
+    .map(k => ({ lb: k, d: obj(resumenGSimc(pEd.get(k)).imcc) })), IMCA4, CAT_IMCA));
+  if (gan.length >= 30) {
+    s.append(h2("Ganancia de peso entre la primera y la última toma", "controles"));
+    s.append(histograma(gan, { min: -3, max: 7, u: "kg/mes", color: "var(--icbf-verde)", bins: 40 }));
+    s.append(lectura("Cada barra es un grupo de gestantes por su ganancia mensual de peso. "
+      + "La referencia clínica para el segundo y tercer trimestre está entre <b>1,5 y 2,2 kg al mes</b>; "
+      + "lo que cae a la izquierda de cero son pérdidas de peso, que en el embarazo hay que verificar "
+      + "una por una. Solo se puede calcular en las <b>" + mil(gan.length) + "</b> gestantes con dos "
+      + "tomas o más en meses distintos; el <i>n</i> que aparece bajo el gráfico es menor porque "
+      + "el eje llega hasta 7 kg/mes y deja afuera los valores imposibles, que son error de "
+      + "medición y no biología."));
+  }
+}
+
 function vGestantes() {
   const s = $("#v-gestantes"); s.textContent = "";
   const ix = idxGS(); const g = resumenGS(ix);
   if (!g.n) { s.append(vacio("Sin gestantes con la combinación de filtros seleccionada.")); return; }
+  if (D.meta.gs_atalah === false) { gestantesSinAtalah(s, ix); return; }
   s.append(tiles([
     { t: "Gestantes vinculadas", f: "gest", v: mil(g.n), d: "última toma del periodo", cls: "neut",
       tabla: { t: "Gestantes vinculadas", idx: () => ix, cols: COLS_GS, ordenar: 12 - OFFSET_GS, asc: true,
@@ -2584,7 +2885,7 @@ function vPrecisionDigito(s) {
 function vCalidad() {
   const s = $("#v-calidad"); s.textContent = "";
   s.append(h2("Reglas de depuración aplicadas a la descarga", "calidad"));
-  s.append(el("p", "note", "Estas " + D.reglas.length + " reglas se evalúan sobre las " + mil(D.meta.filas_nn) + " filas de toma, antes de deduplicar; por eso son cifras regionales y no responden a los filtros. La mayoría solo marca y deja constancia en un log trazable; las reglas C1, C2 (flag distinto de 0 y 1), C3, C4, C8 y H1 a H8 además EXCLUYEN la toma de prevalencias, Semáforo e IRN/IRG."));
+  s.append(el("p", "note", "Estas " + D.reglas.length + " reglas se evalúan sobre las " + mil(D.meta.filas_nn) + " filas de toma, antes de deduplicar; por eso son cifras regionales y no responden a los filtros. La mayoría solo marca y deja constancia en un log trazable; las reglas C1, C2 (flag distinto de 0 y 1), C3, C4, C8 y H1 a H5 además EXCLUYEN la toma de prevalencias, Semáforo e índices. H6, H7 y H8 marcan y dejan constancia, pero no excluyen."));
   s.append(el("p", "note", "Segmentadas por ORIGEN: primero lo que dice la Guía ICBF (y lo que de ahí se deriva), luego lo que es autoría propia del tablero. Ante cualquier choque entre una regla propia y una de la Guía, la de la Guía es la válida — por eso C1, C3, C4 y C9 ya usan los números exactos de la Guía y no los que el tablero traía antes."));
   ["GUIA", "OMS", "PROPIA"].forEach(origen => {
     const rs = D.reglas.filter(r => r.origen === origen);
@@ -2651,6 +2952,8 @@ function bloqueHistorico(s, etiquetas, d, cfgBk) {
       { lb: "Unidades de servicio", c: "var(--d1)", v: d.uds_rep.map(v => pct(v, d.uds_univ)) },
     ],
   }));
+  /* cfgBk nulo = este corte no trae la clasificacion: no se pinta */
+  if (!cfgBk) return;
   s.append(lineas({
     titulo: "Estado nutricional en el tiempo",
     sub: "Participación de cada categoría entre los registros cargados cada mes. No es una cohorte: cada mes es un corte distinto de la misma población, con su propia mezcla de beneficiarios evaluados.",
@@ -2680,12 +2983,22 @@ function vHistorico() {
 
   s.append(h2(czNom ? `Gestantes · ${czNom}` : "Gestantes · toda la regional"));
   if (!dg) { s.append(vacio("Sin tomas registradas para este centro zonal.")); }
-  else bloqueHistorico(s, hg.etiquetas, dg, [
+  /* Las cuatro series salen de est_gest (la clasificacion de Atalah). Cuando
+     el corte no la trae, el grafico pintaba una serie plana en 0 % para los
+     once meses, con eje "0 % 0 % 0 % 1 % 1 % 1 %": una afirmacion falsa
+     sobre el estado nutricional de las gestantes mes a mes. El volumen de
+     cargue y la cobertura de reporte SI se conservan, porque no dependen de
+     la clasificacion. */
+  else bloqueHistorico(s, hg.etiquetas, dg, D.meta.gs_atalah === false ? null : [
     { k: "adecuado", lb: "IMC adecuado", c: "var(--ok)" },
     { k: "bajopeso", lb: "Bajo peso gestacional", c: "var(--d2)" },
     { k: "sobrepeso", lb: "Sobrepeso", c: "var(--icbf-naranja)" },
     { k: "obesidad", lb: "Obesidad", c: "var(--e2)" },
   ]);
+  if (dg && D.meta.gs_atalah === false) s.append(el("p", "note",
+    "No se grafica el estado nutricional de las gestantes mes a mes: la clasificación "
+    + "para la edad gestacional no viene en este corte. Lo de arriba mide CARGUE "
+    + "(cuántos registros y cuántas unidades reportaron cada mes), que sí es medible."));
 }
 
 function promedio(arr) { return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null; }
@@ -2894,7 +3207,8 @@ const CU_IDX = (() => { const m = new Map(); DIC.cu.forEach((c, i) => m.set(c, i
 /* la capa se decide sola salvo que el usuario la fije */
 const capaEfectiva = () => MCAPA !== "auto" ? MCAPA
   : (FEAS >= 0 || FMUN >= 0) ? "amb" : "cor";
-const fnum = (v, k) => k === "irn" ? v.toFixed(1).replace(".", ",") + " / 100" : p2(v);
+const fnum = (v, k) => v == null ? "sin dato"
+  : k === "irn" ? v.toFixed(1).replace(".", ",") + " / 100" : p2(v);
 
 function vMapa() {
   const s = $("#v-mapa"); s.textContent = "";
@@ -2943,12 +3257,12 @@ function vMapa() {
     cobPorMu = new Map(); cobPorCz = new Map(); cobTot = { cu: 0, bt: 0 };
     D.uds.forEach(u => {
       if (u.cu == null) return;
-      cobTot.cu += u.cu; cobTot.bt += (u.bt || 0);
+      cobTot.cu += u.cu; cobTot.bt += btDe(u);
       const nomMu = alias[u.mu] || u.mu;
       const eMu = cobPorMu.get(nomMu) || cobPorMu.set(nomMu, { cu: 0, bt: 0 }).get(nomMu);
-      eMu.cu += u.cu; eMu.bt += (u.bt || 0);
+      eMu.cu += u.cu; eMu.bt += btDe(u);
       const eCz = cobPorCz.get(u.cz) || cobPorCz.set(u.cz, { cu: 0, bt: 0 }).get(u.cz);
-      eCz.cu += u.cu; eCz.bt += (u.bt || 0);
+      eCz.cu += u.cu; eCz.bt += btDe(u);
     });
   }
   const cobPct = grp => grp && grp.cu > 0 ? 100 * grp.bt / grp.cu : null;
@@ -3013,6 +3327,17 @@ function vMapa() {
   mapDiv.setAttribute("aria-label", "Mapa de Antioquia por " + ind.lb);
   wrap.append(mapDiv);
   s.append(wrap);   // debe estar en el documento antes de que Leaflet mida el contenedor
+  /* la capa de cobertura arrastra el mismo sesgo de denominador que la
+     tarjeta del semaforo: los poligonos se pintan solo con las UDS que
+     reportaron. Se declara aqui tambien, para que el mapa no lo calle. */
+  if (esCob) {
+    const cobNotaMapa = notaCobSinReporte();
+    if (cobNotaMapa) s.append(lectura(cobNotaMapa));
+    const scNotaMapa = notaSinCenso();
+    if (scNotaMapa) s.append(lectura(scNotaMapa));
+    const cvNotaMapa = notaCobVinc();
+    if (cvNotaMapa) s.append(lectura(cvNotaMapa));
+  }
 
   const map = L.map(mapDiv, { scrollWheelZoom: true });
   MAPINST = map;
@@ -3074,7 +3399,7 @@ function vMapa() {
       const lista = (code >= 0 ? porUds.get(code) : null) || [];
       if (esCob) {
         if (u.cu == null) return;   // sin cupo conocido: no participa de este indicador
-        pts.push({ u: u, r: lista.length ? resumen(lista) : { n: 0 }, v: u.cb, ix: lista });
+        pts.push({ u: u, r: lista.length ? resumen(lista) : { n: 0 }, v: cbDe(u), ix: lista });
       } else {
         if (!lista.length) return;
         const r = resumen(lista);
@@ -3096,7 +3421,7 @@ function vMapa() {
         + "<div class='r'><span>" + esc(ind.lb) + "</span><span>" + fnum(p.v, ind.k) + "</span></div>"
         + (esCob
           ? "<div class='r'><span>Cupos UDS</span><span>" + mil(p.u.cu) + "</span></div>"
-            + "<div class='r'><span>Con toma en el trimestre</span><span>" + mil(p.u.bt || 0) + "</span></div>"
+            + "<div class='r'><span>Con toma en el trimestre</span><span>" + mil(btDe(p.u)) + "</span></div>"
           : "<div class='r'><span>Beneficiarios</span><span>" + mil(p.r.n) + "</span></div>")
         + "<div class='r'><span>Municipio</span><span>" + esc(p.u.mu) + "</span></div>"
         + "<div class='r'><span>Operador</span><span>" + esc(p.u.e) + "</span></div>"
@@ -3165,10 +3490,18 @@ function vMapa() {
     + (sinDato.length > 8 ? " y " + (sinDato.length - 8) + " mas" : "")));
   /* wrap ya esta en el documento desde antes de inicializar Leaflet */
 
-  const rank = Array.from(valorMun.entries())
+  /* Un municipio puede no tener NINGUN cupo contratado en el censo de
+     unidades activas -- sus beneficiarios estan en unidades que ya cerraron
+     o que nunca figuraron alli -- y entonces cobPct() devuelve null: no hay
+     cobertura que comparar. Mientras solo entraban los beneficiarios
+     vinculados esto no ocurria; contando todos los registros si ocurre, y
+     ordenar nulls rompia el texto del extremo. Se sacan del ranking y se
+     declaran, que no es lo mismo que contarlos como cobertura cero. */
+  const rankTodo = Array.from(valorMun.entries())
     .filter(k => resDe.has(k[0]) && resDe.get(k[0]).r.n >= 60)
-    .map(k => ({ lb: k[0], v: k[1], n: resDe.get(k[0]).r.n }))
-    .sort((a, b) => b.v - a.v);
+    .map(k => ({ lb: k[0], v: k[1], n: resDe.get(k[0]).r.n }));
+  const rankNulo = rankTodo.filter(x => x.v == null);
+  const rank = rankTodo.filter(x => x.v != null).sort((a, b) => b.v - a.v);
   const media = esCob ? cobPct(cobTot) : ind.v(resumen(ix));
   if (rank.length < 3 && CAPA !== "cor") {
     s.append(lectura("Con este filtro queda " + (rank.length === 1 ? "un solo territorio" : mil(rank.length) + " territorios")
@@ -3181,7 +3514,15 @@ function vMapa() {
       + arriba(fnum(alto.v, ind.k)) + " sobre " + mil(alto.n) + " beneficiarios, frente a <b>"
       + esc(bajo.lb) + "</b> con " + abajo(fnum(bajo.v, ind.k))
       + ". La media del conjunto filtrado es " + fnum(media, ind.k)
-      + ". Solo se comparan municipios con 60 o mas beneficiarios."));
+      + ". Solo se comparan municipios con 60 o mas beneficiarios."
+      + (rankNulo.length
+        ? " Quedan fuera <b>" + mil(rankNulo.length) + "</b> "
+          + (rankNulo.length === 1 ? "territorio" : "territorios") + " con <b>"
+          + mil(rankNulo.reduce((a, x) => a + x.n, 0)) + "</b> beneficiarios que "
+          + "<b>no tienen ningún cupo contratado</b> en el censo de unidades "
+          + "activas: sin denominador no hay cobertura que comparar, y contarlos "
+          + "como cero sería inventar un incumplimiento."
+        : "")));
     s.append(h2("Municipios ordenados por " + ind.lb.toLowerCase()));
     s.append(barsDelta(rank.slice(0, 18).map(x => ({
       lb: x.lb, v: x.v, n: x.n,
@@ -3710,7 +4051,11 @@ function vPerfil() {
     const colg = k => gx.map(i => G[k][i]);
     const medg = arr => { const v = arr.filter(x => x > 0).sort((p_, q) => p_ - q);
       return v.length ? v[Math.floor(v.length / 2)] : 0; };
-    const KG = colg("kg"), CM = colg("cm"), IMC = colg("imc"), ED = colg("ed"), SG = colg("sg");
+    const KG = colg("kg"), CM = colg("cm"), ED = colg("ed"), SG = colg("sg");
+    /* el IMC que trae el reporte viene vacio en el corte de 12/2026; el
+       recalculado desde peso y talla si tiene valor. La mediana se toma
+       del que exista, para no publicar "IMC 0,0". */
+    const IMC = colg(D.meta.gs_atalah === false ? "imca" : "imc");
     const rKG = redondos(KG);
     const menor18 = gx.filter(i => G.ed[i] >= 0 && G.ed[i] < 18).length;
     const c6 = gx.filter(i => G.ctl[i] >= 6).length;
@@ -3772,13 +4117,16 @@ function vPerfil() {
 
       { lado: "izq", top: 380, ancla: [40, 58], color: "var(--icbf-magenta)",
         t: "Captación temprana", v: conSG ? p1(pct(t1, conSG)) : "—", u: "en el primer trimestre",
-        d: "mediana <b>" + medg(SG) + " semanas</b> al momento de la valoración",
+         d: D.meta.gs_atalah === false
+           ? "el reporte no trae las semanas de gestación"
+           : "mediana <b>" + medg(SG) + " semanas</b> al momento de la valoración",
         barra: pct(t1, conSG) * 2,
         tip: lee("Encabeza la <b>proporción valorada antes de la semana 14</b>, no la mediana de "
           + "semanas, que ronda las 25 en todos lados. Entre más temprano se valora, más tiempo queda "
           + "para corregir el estado nutricional antes del parto. Barra amplificada ×2.",
-          [["Primer trimestre", mil(t1) + " de " + mil(conSG)],
-           ["Mediana", medg(SG) + " semanas"], ["Con dato de semanas", mil(conSG)]]),
+          conSG ? [["Primer trimestre", mil(t1) + " de " + mil(conSG)],
+           ["Mediana", medg(SG) + " semanas"], ["Con dato de semanas", mil(conSG)]]
+          : [["Con dato de semanas", "0 de " + mil(g.n)]]),
         evid: () => ({
           t: "Semana de gestación en la valoración",
           lead: "Dónde se concentran las valoraciones a lo largo del embarazo. Lo que cae a la derecha llegó con poco margen de intervención.",
@@ -3792,94 +4140,201 @@ function vPerfil() {
             + "Una captación tardía obliga a estimarlo hacia atrás.",
         }) },
 
-      { lado: "izq", top: 530, ancla: [46, 94], color: "var(--icbf-verde-med)",
-        t: "Controles prenatales", v: p1(pct(c6, g.n)), u: "con 6 o más",
-        d: mil(c6) + " de " + mil(g.n) + " gestantes", barra: pct(c6, g.n),
-        tip: lee("Proporción con al menos <b>seis controles</b>, el mínimo que fija la Resolución 3280 "
-          + "de 2018 para una gestación sin complicaciones. No es una medida antropométrica: es el "
-          + "dato de acceso a salud que acompaña a las tres de arriba.",
-          [["Con 6 o más", mil(c6) + " de " + mil(g.n)], ["Mínimo normativo", "6 controles"]]),
-        evid: () => ({
-          t: "Controles prenatales por " + gLb,
-          lead: "Sin control prenatal no hay quien detecte a tiempo el bajo peso ni el exceso, por más que la UDS registre la valoración.",
-          chart: terrG(z => { const m = z.idx.filter(i => G.ctl[i] >= 6).length;
-              return { v: pct(m, z.r.n), n: m }; }, pct(c6, g.n), "var(--icbf-verde-med)", 9),
-          pie: "Referencia: <b>Resolución 3280 de 2018</b>, ruta materno-perinatal.",
-        }) },
+      /* Las cinco tarjetas que siguen dependen de la clasificacion de
+         Atalah (IMC contra edad gestacional) o de los controles prenatales.
+         Con el corte de 12/2026 el reporte no trae ninguna de las dos
+         fuentes: g.st y g.irc quedan en cero y G.ctl en -1, de modo que
+         las cinco dirian 0,0 %. Un cero en "IMC adecuado" o en "Controles
+         prenatales" no se lee como "no se midio", se lee como un hallazgo
+         gravisimo. Cuando falta la fuente se muestran, en su lugar, las
+         que si se pueden calcular con peso, talla y fecha. */
+      ...(D.meta.gs_atalah === false ? (() => {
+        const r = resumenGSimc(gx);
+        const gn = gx.map(i => G.gan[i]).filter(x => x > -900);
+        const pierde = gn.filter(x => x < 0).length;
+        const mediana = gn.length ? [...gn].sort((p_, q) => p_ - q)[Math.floor(gn.length / 2)] : null;
+        const terrI = (fn, ref, color, tope) => dotsMini(
+          grupos.map(z => Object.assign({ lb: z.lb }, fn(z))).sort((z, q) => q.v - z.v).slice(0, tope || 8),
+          ref, color);
+        const gruposI = () => grupos.map(z => ({ lb: z.lb, ri: resumenGSimc(z.idx) }));
+        return [
+        { lado: "izq", top: 530, ancla: [46, 94], color: "var(--gris-med)",
+          t: "Controles prenatales", v: "—", u: "sin fuente en este corte",
+          d: "el reporte ya no trae el dato", barra: 0,
+          tip: lee("El campo <b>Controles Crecimiento Desarrollo</b> llega con el valor <b>-1</b> en el "
+            + "100 % de las filas del corte: es un centinela, no un dato. No se puede calcular qué "
+            + "proporción de gestantes alcanzó los seis controles que fija la Resolución 3280 de 2018, "
+            + "y mostrar 0 % sería afirmar algo que el dato no dice.",
+            [["Filas con -1", "100 %"], ["Mínimo normativo", "6 controles"]]) },
 
-      { lado: "der", top: 30, ancla: [52, 24], color: "var(--ok)", chip: "SE CALCULA",
-        t: "IMC adecuado", v: p1(pct(g.adec, g.n)), u: "para la edad gestacional",
-        d: mil(g.adec) + " de " + mil(g.n) + " gestantes", barra: pct(g.adec, g.n),
-        tip: lee("El IMC de una gestante <b>no se lee con las tablas de adulto</b>: se compara contra "
-          + "lo esperado para la semana de gestación, porque el aumento de peso es parte del embarazo "
-          + "normal. Menos de la mitad del conjunto queda en rango.",
-          [["Adecuado", mil(g.adec)], ["Bajo peso", mil(g.bajo)],
-           ["Sobrepeso", mil(g.sobre)], ["Obesidad", mil(g.obes)]]),
-        evid: () => ({
-          t: "IMC para la edad gestacional",
-          lead: "Las cuatro categorías del conjunto filtrado, y qué tan lejos del rango adecuado está cada territorio.",
-          chart: pila(
-            dotsMini(GST4.map(x => ({ lb: x.lb, v: pct(g.st[x.k], g.n), n: g.st[x.k], c: x.c, hi: x.k !== 2 })),
-              null, "var(--ok)"),
-            sub("IMC adecuado por " + gLb),
-            terrG(z => ({ v: pct(z.r.adec, z.r.n), n: z.r.adec }), pct(g.adec, g.n), "var(--ok)", 9)),
-          pie: "Aquí <b>más alto es mejor</b>, al revés que en el resto de gráficos del tablero.",
-        }) },
+        { lado: "der", top: 30, ancla: [52, 24], color: "var(--ok)", chip: "IMC CRUDO",
+          t: "IMC crudo normal", v: p1(pct(r.norm, r.n)), u: "entre 18,5 y 24,9",
+          d: mil(r.norm) + " de " + mil(r.n) + " gestantes", barra: pct(r.norm, r.n),
+          tip: lee("<b>No es Atalah.</b> El reporte dejó de traer las semanas de gestación, así que el "
+            + "IMC se clasifica con los cortes de persona adulta. En el embarazo eso <b>sobreestima</b> "
+            + "el exceso, porque el aumento de peso es parte de la gestación normal: una mujer en la "
+            + "semana 36 puede estar perfectamente bien y aparecer aquí como sobrepeso. Sirve para "
+            + "ordenar visitas, no para clasificar a nadie.",
+            [["Normal", mil(r.norm)], ["Bajo peso", mil(r.bajo)],
+             ["Sobrepeso", mil(r.sobre)], ["Obesidad", mil(r.obes)]]),
+          evid: () => ({
+            t: "IMC crudo de la gestante",
+            lead: "Las cuatro clases del conjunto filtrado, con los cortes de persona adulta de la OMS. No es una clasificación gestacional.",
+            chart: pila(
+              dotsMini(IMCA4.map(x => ({ lb: x.lb, v: pct(r.imcc[x.k], r.n), n: r.imcc[x.k], c: x.c, hi: x.k !== 2 })),
+                null, "var(--ok)"),
+              sub("IMC crudo normal por " + gLb),
+              terrI(z => { const ri = resumenGSimc(z.idx); return { v: pct(ri.norm, ri.n), n: ri.norm }; },
+                pct(r.norm, r.n), "var(--ok)", 9)),
+            pie: "Aquí <b>más alto es mejor</b>, al revés que en el resto del tablero. Y recuerde: con los cortes de adulto, el exceso queda sobrerrepresentado.",
+          }) },
 
-      { lado: "der", top: 210, ancla: [44, 56], color: "var(--e2)", chip: "SE CALCULA",
-        t: "Exceso de peso", v: p1(pct(g.sobre + g.obes, g.n)), u: "sobrepeso u obesidad",
-        d: "<b>" + mil(g.sobre) + "</b> sobrepeso · <b>" + mil(g.obes) + "</b> obesidad",
-        barra: pct(g.sobre + g.obes, g.n),
-        tip: lee("Suma sobrepeso y obesidad. Es el problema <b>más frecuente</b> del componente de "
-          + "gestantes, muy por encima del bajo peso, y suele pasar desapercibido porque el programa "
-          + "está diseñado mirando el déficit.",
-          [["Exceso total", mil(g.sobre + g.obes)], ["Sobrepeso", mil(g.sobre)],
-           ["Obesidad", mil(g.obes)], ["Bajo peso, en contraste", mil(g.bajo)]]),
-        evid: () => ({
-          t: "Exceso de peso gestacional por " + gLb,
-          lead: "Sobrepeso más obesidad para la edad gestacional. Se asocia a diabetes gestacional, preeclampsia y macrosomía.",
-          chart: terrG(z => ({ v: pct(z.r.sobre + z.r.obes, z.r.n), n: z.r.sobre + z.r.obes }),
-            pct(g.sobre + g.obes, g.n), "var(--e2)", 10),
-          pie: "El complemento alimentario está pensado para cerrar brechas por déficit. En una gestante con "
-            + "exceso, la conducta es <b>orientación alimentaria</b>, no más aporte calórico.",
-        }) },
+        { lado: "der", top: 210, ancla: [44, 56], color: "var(--e2)", chip: "IMC CRUDO",
+          t: "IMC crudo 25 o más", v: p1(pct(r.sobre + r.obes, r.n)), u: "sobrepeso u obesidad",
+          d: "<b>" + mil(r.sobre) + "</b> de 25 a 29,9 · <b>" + mil(r.obes) + "</b> de 30 o más",
+          barra: pct(r.sobre + r.obes, r.n),
+          tip: lee("Suma las dos clases altas del IMC crudo. <b>Esta cifra está inflada a propósito "
+            + "de nada</b>: al no tener la semana de gestación, el peso del embarazo entra completo en "
+            + "el cálculo. Úsela para comparar territorios entre sí, no como prevalencia de exceso.",
+            [["25 o más", mil(r.sobre + r.obes)], ["25 a 29,9", mil(r.sobre)],
+             ["30 o más", mil(r.obes)], ["Menos de 18,5, en contraste", mil(r.bajo)]]),
+          evid: () => ({
+            t: "IMC crudo de 25 o más por " + gLb,
+            lead: "Comparación entre territorios. El nivel absoluto no es interpretable como prevalencia de exceso; la diferencia entre territorios sí ordena.",
+            chart: terrI(z => { const ri = resumenGSimc(z.idx); return { v: pct(ri.sobre + ri.obes, ri.n), n: ri.sobre + ri.obes }; },
+              pct(r.sobre + r.obes, r.n), "var(--e2)", 10),
+            pie: "Sin semanas de gestación no se puede decidir conducta nutricional sobre esta cifra: hay que volver a la historia clínica de la gestante.",
+          }) },
 
-      { lado: "der", top: 380, ancla: [42, 60], color: "var(--d2)", chip: "SE CALCULA",
-        t: "Bajo peso gestacional", v: p1(pct(g.bajo, g.n)), u: "para la edad gestacional",
-        d: mil(g.bajo) + " gestantes", barra: pct(g.bajo, g.n) * 3,
-        tip: lee("IMC por debajo de lo esperado para la semana de gestación. Es el grupo de <b>mayor "
-          + "riesgo de bajo peso al nacer</b> y el destinatario directo del complemento alimentario. "
-          + "Barra amplificada ×3 para que sea comparable con las de arriba.",
-          [["Bajo peso", mil(g.bajo) + " de " + mil(g.n)],
-           ["Exceso, en contraste", mil(g.sobre + g.obes)]]),
-        evid: () => ({
-          t: "Bajo peso gestacional por " + gLb,
-          lead: "Menos frecuente que el exceso, pero de consecuencia más inmediata sobre el peso al nacer.",
-          chart: terrG(z => ({ v: pct(z.r.bajo, z.r.n), n: z.r.bajo }), pct(g.bajo, g.n), "var(--d2)", 10),
-          pie: "Un territorio con bajo peso alto y captación tardía es la combinación más desfavorable: "
-            + "el déficit se detecta cuando ya queda poco embarazo por delante.",
-        }) },
+        { lado: "der", top: 380, ancla: [42, 60], color: "var(--d2)", chip: "IMC CRUDO",
+          t: "IMC crudo bajo 18,5", v: p1(pct(r.bajo, r.n)), u: "por debajo de 18,5",
+          d: mil(r.bajo) + " gestantes", barra: pct(r.bajo, r.n) * 3,
+          tip: lee("Es la cifra <b>más confiable</b> de las tres: con los cortes de adulto el exceso se "
+            + "sobreestima, pero un IMC por debajo de 18,5 <b>durante un embarazo</b> casi nunca es "
+            + "adecuado, en ninguna semana. Este es el grupo a verificar primero. "
+            + "Barra amplificada ×3 para que sea comparable con las de arriba.",
+            [["Bajo 18,5", mil(r.bajo) + " de " + mil(r.n)],
+             ["25 o más, en contraste", mil(r.sobre + r.obes)]]),
+          evid: () => ({
+            t: "IMC crudo bajo 18,5 por " + gLb,
+            lead: "El grupo de mayor riesgo de bajo peso al nacer, y el destinatario directo del complemento alimentario.",
+            chart: terrI(z => { const ri = resumenGSimc(z.idx); return { v: pct(ri.bajo, ri.n), n: ri.bajo }; },
+              pct(r.bajo, r.n), "var(--d2)", 10),
+            pie: "A diferencia del exceso, aquí la falta de la semana de gestación <b>no</b> invalida la lectura.",
+          }) },
 
-      { lado: "der", top: 530, ancla: [60, 82], color: "var(--icbf-verde-osc)", chip: "SE CALCULA",
-        t: "Riesgo gestacional", v: p1(pct(g.irc[1], g.n)), u: "adecuado",
-        d: "<b>" + mil(g.irc[3] + g.irc[4]) + "</b> en alto riesgo o crítico",
-        barra: pct(g.irc[1], g.n),
-        tip: lee("Índice propio, equivalente al de niñas y niños pero adaptado: combina el IMC "
-          + "gestacional (65 %), la tendencia entre tomas (20 %) y los controles prenatales (15 %). "
-          + "Sirve para <b>priorizar</b>, no para diagnosticar.",
-          [["Adecuado", mil(g.irc[1])], ["Preventivo", mil(g.irc[2])],
-           ["Alto riesgo", mil(g.irc[3])], ["Crítico", mil(g.irc[4])]]),
-        evid: () => ({
-          t: "Índice de riesgo gestacional",
-          lead: "Las cuatro categorías del conjunto, y dónde se acumulan las gestantes que requieren atención prioritaria.",
-          chart: pila(
-            dotsMini(IRN4.map(x => ({ lb: x.lb, v: pct(g.irc[x.k], g.n), n: g.irc[x.k], c: x.c, hi: x.k >= 3 })),
-              null, "var(--ok)"),
-            sub("Alto riesgo y crítico por " + gLb),
-            terrG(z => ({ v: pct(z.r.irc[3] + z.r.irc[4], z.r.n), n: z.r.irc[3] + z.r.irc[4] }),
-              pct(g.irc[3] + g.irc[4], g.n), "var(--d2)", 9)),
-          pie: "Es un ordenamiento de gestión construido aquí, no una clasificación normativa.",
-        }) },
+        { lado: "der", top: 530, ancla: [60, 82], color: "var(--icbf-verde-osc)", chip: "SE CALCULA",
+          t: "Ganancia de peso", v: gn.length ? p1(pct(pierde, gn.length)) : "—", u: "perdió peso entre tomas",
+          d: gn.length ? mil(pierde) + " de " + mil(gn.length) + " con dos tomas" : "sin segunda toma",
+          barra: gn.length ? pct(pierde, gn.length) * 3 : 0,
+          tip: lee("Lo único que reemplaza al índice de riesgo gestacional, que <b>no se calcula</b> en "
+            + "este corte. Peso ganado entre la primera y la última toma del periodo, en kg por mes. "
+            + "La referencia para el segundo y tercer trimestre es 1,5 a 2,2 kg al mes. "
+            + "<b>Perder peso en el embarazo siempre hay que verificarlo.</b>",
+            [["Perdió peso", mil(pierde) + " de " + mil(gn.length)],
+             ["Mediana del conjunto", mediana === null ? "—" : nd(mediana) + " kg/mes"],
+             ["Referencia clínica", "1,5 a 2,2 kg/mes"]]),
+          evid: () => ({
+            t: "Gestantes que pierden peso, por " + gLb,
+            lead: "Solo se puede calcular en quienes tienen dos tomas o más en meses distintos. Donde la proporción es alta, o hay un problema real o hay un problema de medición: las dos cosas exigen ir a mirar.",
+            chart: terrI(z => { const q = z.idx.map(i => G.gan[i]).filter(x => x > -900);
+                const m = q.filter(x => x < 0).length;
+                return { v: q.length ? pct(m, q.length) : 0, n: m }; },
+              gn.length ? pct(pierde, gn.length) : 0, "var(--d2)", 9),
+            pie: "El índice de riesgo gestacional necesitaba IMC gestacional, tendencia y controles prenatales. Ninguno de los tres llega en este corte.",
+          }) },
+        ];
+      })() : [
+        { lado: "izq", top: 530, ancla: [46, 94], color: "var(--icbf-verde-med)",
+          t: "Controles prenatales", v: p1(pct(c6, g.n)), u: "con 6 o más",
+          d: mil(c6) + " de " + mil(g.n) + " gestantes", barra: pct(c6, g.n),
+          tip: lee("Proporción con al menos <b>seis controles</b>, el mínimo que fija la Resolución 3280 "
+            + "de 2018 para una gestación sin complicaciones. No es una medida antropométrica: es el "
+            + "dato de acceso a salud que acompaña a las tres de arriba.",
+            [["Con 6 o más", mil(c6) + " de " + mil(g.n)], ["Mínimo normativo", "6 controles"]]),
+          evid: () => ({
+            t: "Controles prenatales por " + gLb,
+            lead: "Sin control prenatal no hay quien detecte a tiempo el bajo peso ni el exceso, por más que la UDS registre la valoración.",
+            chart: terrG(z => { const m = z.idx.filter(i => G.ctl[i] >= 6).length;
+                return { v: pct(m, z.r.n), n: m }; }, pct(c6, g.n), "var(--icbf-verde-med)", 9),
+            pie: "Referencia: <b>Resolución 3280 de 2018</b>, ruta materno-perinatal.",
+          }) },
+
+        { lado: "der", top: 30, ancla: [52, 24], color: "var(--ok)", chip: "SE CALCULA",
+          t: "IMC adecuado", v: p1(pct(g.adec, g.n)), u: "para la edad gestacional",
+          d: mil(g.adec) + " de " + mil(g.n) + " gestantes", barra: pct(g.adec, g.n),
+          tip: lee("El IMC de una gestante <b>no se lee con las tablas de adulto</b>: se compara contra "
+            + "lo esperado para la semana de gestación, porque el aumento de peso es parte del embarazo "
+            + "normal. Menos de la mitad del conjunto queda en rango.",
+            [["Adecuado", mil(g.adec)], ["Bajo peso", mil(g.bajo)],
+             ["Sobrepeso", mil(g.sobre)], ["Obesidad", mil(g.obes)]]),
+          evid: () => ({
+            t: "IMC para la edad gestacional",
+            lead: "Las cuatro categorías del conjunto filtrado, y qué tan lejos del rango adecuado está cada territorio.",
+            chart: pila(
+              dotsMini(GST4.map(x => ({ lb: x.lb, v: pct(g.st[x.k], g.n), n: g.st[x.k], c: x.c, hi: x.k !== 2 })),
+                null, "var(--ok)"),
+              sub("IMC adecuado por " + gLb),
+              terrG(z => ({ v: pct(z.r.adec, z.r.n), n: z.r.adec }), pct(g.adec, g.n), "var(--ok)", 9)),
+            pie: "Aquí <b>más alto es mejor</b>, al revés que en el resto de gráficos del tablero.",
+          }) },
+
+        { lado: "der", top: 210, ancla: [44, 56], color: "var(--e2)", chip: "SE CALCULA",
+          t: "Exceso de peso", v: p1(pct(g.sobre + g.obes, g.n)), u: "sobrepeso u obesidad",
+          d: "<b>" + mil(g.sobre) + "</b> sobrepeso · <b>" + mil(g.obes) + "</b> obesidad",
+          barra: pct(g.sobre + g.obes, g.n),
+          tip: lee("Suma sobrepeso y obesidad. Es el problema <b>más frecuente</b> del componente de "
+            + "gestantes, muy por encima del bajo peso, y suele pasar desapercibido porque el programa "
+            + "está diseñado mirando el déficit.",
+            [["Exceso total", mil(g.sobre + g.obes)], ["Sobrepeso", mil(g.sobre)],
+             ["Obesidad", mil(g.obes)], ["Bajo peso, en contraste", mil(g.bajo)]]),
+          evid: () => ({
+            t: "Exceso de peso gestacional por " + gLb,
+            lead: "Sobrepeso más obesidad para la edad gestacional. Se asocia a diabetes gestacional, preeclampsia y macrosomía.",
+            chart: terrG(z => ({ v: pct(z.r.sobre + z.r.obes, z.r.n), n: z.r.sobre + z.r.obes }),
+              pct(g.sobre + g.obes, g.n), "var(--e2)", 10),
+            pie: "El complemento alimentario está pensado para cerrar brechas por déficit. En una gestante con "
+              + "exceso, la conducta es <b>orientación alimentaria</b>, no más aporte calórico.",
+          }) },
+
+        { lado: "der", top: 380, ancla: [42, 60], color: "var(--d2)", chip: "SE CALCULA",
+          t: "Bajo peso gestacional", v: p1(pct(g.bajo, g.n)), u: "para la edad gestacional",
+          d: mil(g.bajo) + " gestantes", barra: pct(g.bajo, g.n) * 3,
+          tip: lee("IMC por debajo de lo esperado para la semana de gestación. Es el grupo de <b>mayor "
+            + "riesgo de bajo peso al nacer</b> y el destinatario directo del complemento alimentario. "
+            + "Barra amplificada ×3 para que sea comparable con las de arriba.",
+            [["Bajo peso", mil(g.bajo) + " de " + mil(g.n)],
+             ["Exceso, en contraste", mil(g.sobre + g.obes)]]),
+          evid: () => ({
+            t: "Bajo peso gestacional por " + gLb,
+            lead: "Menos frecuente que el exceso, pero de consecuencia más inmediata sobre el peso al nacer.",
+            chart: terrG(z => ({ v: pct(z.r.bajo, z.r.n), n: z.r.bajo }), pct(g.bajo, g.n), "var(--d2)", 10),
+            pie: "Un territorio con bajo peso alto y captación tardía es la combinación más desfavorable: "
+              + "el déficit se detecta cuando ya queda poco embarazo por delante.",
+          }) },
+
+        { lado: "der", top: 530, ancla: [60, 82], color: "var(--icbf-verde-osc)", chip: "SE CALCULA",
+          t: "Riesgo gestacional", v: p1(pct(g.irc[1], g.n)), u: "adecuado",
+          d: "<b>" + mil(g.irc[3] + g.irc[4]) + "</b> en alto riesgo o crítico",
+          barra: pct(g.irc[1], g.n),
+          tip: lee("Índice propio, equivalente al de niñas y niños pero adaptado: combina el IMC "
+            + "gestacional (65 %), la tendencia entre tomas (20 %) y los controles prenatales (15 %). "
+            + "Sirve para <b>priorizar</b>, no para diagnosticar.",
+            [["Adecuado", mil(g.irc[1])], ["Preventivo", mil(g.irc[2])],
+             ["Alto riesgo", mil(g.irc[3])], ["Crítico", mil(g.irc[4])]]),
+          evid: () => ({
+            t: "Índice de riesgo gestacional",
+            lead: "Las cuatro categorías del conjunto, y dónde se acumulan las gestantes que requieren atención prioritaria.",
+            chart: pila(
+              dotsMini(IRN4.map(x => ({ lb: x.lb, v: pct(g.irc[x.k], g.n), n: g.irc[x.k], c: x.c, hi: x.k >= 3 })),
+                null, "var(--ok)"),
+              sub("Alto riesgo y crítico por " + gLb),
+              terrG(z => ({ v: pct(z.r.irc[3] + z.r.irc[4], z.r.n), n: z.r.irc[3] + z.r.irc[4] }),
+                pct(g.irc[3] + g.irc[4], g.n), "var(--d2)", 9)),
+            pie: "Es un ordenamiento de gestión construido aquí, no una clasificación normativa.",
+          }) },
+      ]),
+
     );
   }
   L.forEach(x => {
@@ -3969,12 +4424,34 @@ function vPerfil() {
     ]));
     s.append(lectura("Este perfil resume <b>" + mil(a.n) + "</b> niñas y niños del conjunto filtrado. Las cuatro medidas de la izquierda son lo único que alguien tomó físicamente; todo lo de la derecha sale de combinarlas con la edad, el sexo y las tablas de la OMS."));
   } else {
-    s.append(h2("Estado nutricional de la gestante", "gest"));
-    s.append(stacked([{ lb: etiquetaFiltro(), d: obj(g.st) }],
-      [{ k: 1, lb: "Bajo peso", c: "var(--d2)" }, { k: 2, lb: "IMC adecuado", c: "var(--ok)" },
-       { k: 3, lb: "Sobrepeso", c: "var(--e2)" }, { k: 4, lb: "Obesidad", c: "var(--e3)" }],
-      "IMC para la edad gestacional"));
-    s.append(lectura("Este perfil resume <b>" + mil(g.n) + "</b> gestantes del conjunto filtrado. Solo <b>" + p1(pct(g.adec, g.n)) + "</b> tiene IMC adecuado; el exceso de peso llega al <b>" + p1(pct(g.sobre + g.obes, g.n)) + "</b>."));
+    if (D.meta.gs_atalah === false) {
+      /* las cuatro categorias de Atalah estan todas en cero: el apilado
+         saldria vacio y el cierre afirmaba "Solo 0,0 % tiene IMC adecuado".
+         Se muestra la clasificacion que si se puede calcular. */
+      const ri = resumenGSimc(gx);
+      s.append(h2("IMC de la gestante, con cortes de persona adulta", "gest"));
+      s.append(stacked([{ lb: etiquetaFiltro(), d: obj(ri.imcc) }],
+        IMCA4.map(x => ({ k: x.k, lb: x.lb, c: x.c })),
+        "IMC crudo (NO es la clasificación gestacional)"));
+    } else {
+      s.append(h2("Estado nutricional de la gestante", "gest"));
+      s.append(stacked([{ lb: etiquetaFiltro(), d: obj(g.st) }],
+        [{ k: 1, lb: "Bajo peso", c: "var(--d2)" }, { k: 2, lb: "IMC adecuado", c: "var(--ok)" },
+         { k: 3, lb: "Sobrepeso", c: "var(--e2)" }, { k: 4, lb: "Obesidad", c: "var(--e3)" }],
+        "IMC para la edad gestacional"));
+    }
+    if (D.meta.gs_atalah === false) {
+      const ri = resumenGSimc(gx);
+      s.append(lectura("Este perfil resume <b>" + mil(g.n) + "</b> gestantes del conjunto filtrado. "
+        + "<b>El estado nutricional gestacional no se puede calcular en este corte</b>: el reporte no "
+        + "trae las semanas de gestación, y sin ellas no hay con qué comparar el IMC. Lo de arriba es "
+        + "el IMC crudo con los cortes de persona adulta, que en el embarazo <b>sobreestima el "
+        + "exceso</b>; sirve para ordenar visitas, no para clasificar a nadie. Lo más accionable son "
+        + "las <b>" + mil(ri.bajo) + "</b> con IMC por debajo de 18,5 y las gestantes que pierden peso "
+        + "entre tomas."));
+    } else {
+      s.append(lectura("Este perfil resume <b>" + mil(g.n) + "</b> gestantes del conjunto filtrado. Solo <b>" + p1(pct(g.adec, g.n)) + "</b> tiene IMC adecuado; el exceso de peso llega al <b>" + p1(pct(g.sobre + g.obes, g.n)) + "</b>."));
+    }
   }
 }
 
@@ -4009,6 +4486,7 @@ function refrescarFiltros() {
       if (omitir !== "cz" && FCZ >= 0 && N.cz[i] !== FCZ) continue;
       if (omitir !== "mun" && FMUN >= 0 && N.mun[i] !== FMUN) continue;
       if (omitir !== "eas" && FEAS >= 0 && N.eas[i] !== FEAS) continue;
+      if (omitir !== "vi" && FVIN >= 0 && N.vi[i] !== FVIN) continue;
       m.set(N[col][i], (m.get(N[col][i]) || 0) + 1);
     }
     return m;
@@ -4018,9 +4496,17 @@ function refrescarFiltros() {
   opciones($("#fcz"), arm("cz", DIC.cz, "cz"), FCZ, "Todos los centros zonales");
   opciones($("#fmun"), arm("mun", DIC.mun, "mun"), FMUN, "Todos los municipios");
   opciones($("#feas"), arm("eas", DIC.eas, "eas"), FEAS, "Todas las entidades");
+  /* El de vinculacion no sale de un diccionario: son dos valores fijos. Se
+     cuenta con los otros tres filtros puestos, como los demas, para que el
+     numero entre parentesis sea el de lo que de verdad se va a ver. */
+  const cVi = cuenta("vi", "vi");
+  opciones($("#fvin"), [[1, "Solo vinculados", cVi.get(1) || 0],
+                        [0, "Solo desvinculados", cVi.get(0) || 0]],
+           FVIN, "Toda la población medida");
   if ($("#fcz").value === "-1") FCZ = -1;
   if ($("#fmun").value === "-1") FMUN = -1;
   if ($("#feas").value === "-1") FEAS = -1;
+  if ($("#fvin").value === "-1") FVIN = -1;
 }
 
 /* Filtro "Meses": panel de casillas (Todos los meses + una por mes del
@@ -4093,7 +4579,15 @@ function render() {
     + '<div class="n"><b>' + mil(a.n) + '</b><span>niñas y niños</span></div>'
     + '<div class="n"><b>' + mil(g.n) + '</b><span>gestantes</span></div>'
     + '<div class="c">Corte ' + esc(D.meta.corte) + ' · tomas de ' + esc(D.meta.periodo)
-    + ' · ' + DIC.cz.length + ' centros zonales</div>';
+    + ' · ' + DIC.cz.length + ' centros zonales'
+    /* en papel esta es la unica cabecera, asi que el denominador va aqui */
+    + (D.meta.tot_nn ? '<br>Toda la poblacion medida en el periodo, vinculada y no '
+        + 'vinculada: ' + mil(D.meta.tot_nn) + ' niñas y niños ('
+        + mil(D.meta.vinc_nn) + ' vinculadas y vinculados al corte, '
+        + mil(D.meta.tot_nn - D.meta.vinc_nn) + ' desvinculados) y '
+        + mil(D.meta.tot_gs) + ' gestantes (' + mil(D.meta.vinc_gs) + ' vinculadas, '
+        + mil(D.meta.tot_gs - D.meta.vinc_gs) + ' desvinculadas).' : '')
+    + '</div>';
   /* solo se ve al imprimir (.filtroimpreso en pantalla es display:none):
      los selects de .bar ya muestran el filtro activo, pero se ocultan
      en el PDF -- sin este texto fijo, un informe filtrado y uno
@@ -4101,7 +4595,9 @@ function render() {
   $("#filtroimpreso").innerHTML = "<b>Filtros de este informe</b> &nbsp;·&nbsp; Centro zonal: "
     + esc(FCZ >= 0 ? DIC.cz[FCZ] : "todos") + " &nbsp;·&nbsp; Municipio de la UDS: "
     + esc(FMUN >= 0 ? DIC.mun[FMUN] : "todos") + " &nbsp;·&nbsp; Entidad contratista: "
-    + esc(FEAS >= 0 ? DIC.eas[FEAS] : "todas") + " &nbsp;·&nbsp; Meses: "
+    + esc(FEAS >= 0 ? DIC.eas[FEAS] : "todas") + " &nbsp;·&nbsp; Vinculación: "
+    + esc(FVIN === 1 ? "solo vinculados" : FVIN === 0 ? "solo desvinculados"
+          : "toda la población medida") + " &nbsp;·&nbsp; Meses: "
     + esc(etiquetaMeses());
   const tt2 = VIEWS.find(v => v[0] === TAB);
   $("#tsec").textContent = tt2 ? tt2[1] : "";
@@ -4155,7 +4651,17 @@ function descargarInformeCompleto() {
 }
 
 (function init() {
-  $("#meta").textContent = `Corte ${D.meta.corte} · tomas de ${D.meta.periodo}`;
+  /* El tablero solo cuenta a quien tiene estado = VINCULADO (lo filtra
+     generar_tablero.py al leer los CSV). Desde el 2026-12-09 ya NO se
+     descarta: entran todos los registros con toma nutricional, vinculados
+     o no, y cerrada o no su unidad de servicio. Lo que se declara aqui y
+     en el panel lateral es ese reparto, para que nadie lea estas
+     prevalencias como si fueran solo de la poblacion vinculada. */
+  $("#meta").textContent = `Corte ${D.meta.corte} · tomas de ${D.meta.periodo}`
+    + (D.meta.tot_nn ? ` · toda la poblacion medida: ${mil(D.meta.tot_nn)} niñas y niños`
+                       + ` (${mil(D.meta.tot_nn - D.meta.vinc_nn)} ya desvinculados)`
+                       + `, ${mil(D.meta.tot_gs)} gestantes`
+                       + ` (${mil(D.meta.tot_gs - D.meta.vinc_gs)} desvinculadas)` : "");
   const falt = D.meta.faltantes || [];
   const wn = $("#warn");
   if (falt.length) {
@@ -4172,7 +4678,8 @@ function descargarInformeCompleto() {
   $("#fcz").onchange = e => { FCZ = +e.target.value; render(); };
   $("#fmun").onchange = e => { FMUN = +e.target.value; render(); };
   $("#feas").onchange = e => { FEAS = +e.target.value; render(); };
-  $("#reset").onclick = () => { FCZ = FMUN = FEAS = -1; FMES = null; render(); };
+  $("#fvin").onchange = e => { FVIN = +e.target.value; render(); };
+  $("#reset").onclick = () => { FCZ = FMUN = FEAS = FVIN = -1; FMES = null; render(); };
   poblarFiltroMeses();
   $("#fmesTrigger").onclick = ev => { ev.stopPropagation(); $("#fmesPanel").classList.toggle("abierto"); };
   $("#fmesPanel").onclick = ev => ev.stopPropagation();

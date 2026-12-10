@@ -1,3 +1,14 @@
+<meta charset="utf-8">
+<!-- Va de primero y no mas abajo: el navegador solo mira los primeros 1024
+     bytes buscando la codificacion. El tablero se escribe en UTF-8, pero el
+     HTML no lo declaraba: abierto como archivo local Chrome suele adivinar
+     bien, y por eso no se habia notado, pero servido por HTTP sin cabecera
+     de charset -- o en un navegador que adivine windows-1252 -- se rompen
+     todas las tildes y las ñ, que en este tablero son casi cada linea.
+     A proposito NO se agrega <!DOCTYPE html>: el CSS de abajo se ajusto con
+     el navegador en modo quirks y pasarlo a modo estandar moveria el
+     layout. La codificacion es independiente de eso. -->
+
 <!-- Mapa real (calles + relieve) via Leaflet + teselas de OpenStreetMap.
      Unica dependencia de internet de todo el tablero: sin conexion, el
      resto de las pestañas sigue funcionando igual; el Mapa pierde el
@@ -1242,6 +1253,7 @@ footer{margin-top:44px;padding-top:15px;border-top:1px solid var(--rule);font-si
     <label class="f">Centro zonal<select id="fcz"></select></label>
     <label class="f">Municipio de la UDS<select id="fmun"></select></label>
     <label class="f">Entidad contratista<select id="feas"></select></label>
+    <label class="f">Vinculación<select id="fvin"></select></label>
     <label class="f">Meses
       <div class="fmes">
         <button type="button" id="fmesTrigger" class="fmes-btn"><span class="fmes-label">Todos los meses</span></button>
@@ -1974,8 +1986,11 @@ const $ = s => document.querySelector(s);
 const el = (t, c, h) => { const n = document.createElement(t); if (c) n.className = c; if (h != null) n.innerHTML = h; return n; };
 const mil = n => (n == null ? "–" : Math.round(n).toLocaleString("es-CO"));
 const pct = (a, b) => b ? (100 * a / b) : 0;
-const p1 = v => v.toFixed(1).replace(".", ",") + " %";
-const p2 = v => v.toFixed(2).replace(".", ",") + " %";
+/* null no es cero: un indicador sin dato se dice, no se pinta como 0.
+   Antes estas dos funciones asumian numero y una sola celda vacia tumbaba
+   la pestana entera con "Cannot read properties of null". */
+const p1 = v => v == null ? "sin dato" : v.toFixed(1).replace(".", ",") + " %";
+const p2 = v => v == null ? "sin dato" : v.toFixed(2).replace(".", ",") + " %";
 const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 const BANDAS = [

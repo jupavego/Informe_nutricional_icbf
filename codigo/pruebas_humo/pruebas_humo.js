@@ -85,7 +85,13 @@ async function main() {
     const vNN = construirVistaNN(todosLosMeses), vGS = construirVistaGS(todosLosMeses);
     const camposNN = ["pt", "te", "pe", "irn", "irc", "nt", "tm", "ev", "cr", "can", "ftlc",
       "kg", "cm", "pb", "pc", "zt", "zp", "fl"];
-    const camposGS = ["st", "ed", "tm", "ctl", "irg", "irc", "sg", "kg", "cm", "imc"];
+    /* imca, imcc y gan se agregaron en 12/2026 y FALTABAN en esta lista:
+       construirVistaGS no los producia y la prueba pasaba igual, porque los
+       campos viejos (st, ctl, irg, sg, imc) llegan vacios en ese corte y
+       comparar vacio contra vacio no prueba nada. Con el reporte actual,
+       estos tres son los unicos que llevan dato de gestantes. */
+    const camposGS = ["st", "ed", "tm", "ctl", "irg", "irc", "sg", "kg", "cm", "imc",
+      "imca", "imcc", "gan"];
     const idxB = new Map(); D.nn.doc.forEach((d, i) => idxB.set(d, i));
     let mmNN = 0;
     for (let i = 0; i < vNN.doc.length; i++) {
@@ -196,7 +202,7 @@ async function main() {
       if (!fm && fm !== null) continue;
       const vN = construirVistaNN(fm), vG = construirVistaGS(fm);
       malos += barrer(vN, ["irn", "zt", "zp", "pt", "te", "pe", "irc", "em", "kg", "cm"]);
-      malos += barrer(vG, ["irg", "imc", "st", "irc"]);
+      malos += barrer(vG, ["irg", "imc", "st", "irc", "imca", "imcc", "gan"]);
       fueraDeRango += vN.irn.filter(x => x !== -1 && (x < 0 || x > 100)).length;
       fueraDeRango += vN.irc.filter(x => x < 0 || x > 5).length;
       n += vN.doc.length + vG.doc.length;
