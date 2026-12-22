@@ -4700,6 +4700,16 @@ function descargarInformeCompleto() {
     + `<div class="fpie"><span>Desarrollado por Área de Analítica ICBF Regional Antioquia · GITP</span>`
     + `<span class="v2"><i></i>versión ${esc(D.meta.build || "—")}</span></div>`;
   render();
+  /* enlace directo a una entidad: .../#eas=NOMBRE deja puesto el filtro de Entidad contratista */
+  const irAEntidad = () => {
+    const m = location.hash.match(/^#eas=(.+)$/);
+    if (!m) return;
+    const norm = t => String(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toUpperCase();
+    const i = DIC.eas.findIndex(x => norm(x) === norm(decodeURIComponent(m[1])));
+    if (i >= 0) { FEAS = i; TAB = "semaforo"; render(); }
+  };
+  irAEntidad();
+  addEventListener("hashchange", irAEntidad);
   /* una sola vez por carga de pagina, no por cada clic en Glosario */
   if (D.meta.publico) {
     fetch("/api/visitas", { method: "POST" })
